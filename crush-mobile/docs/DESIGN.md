@@ -165,6 +165,49 @@ Mobile-specific remote concerns:
 | 3     | Questions, pinentry/SSH prompts, diffs, notifications, settings, LSP/MCP status.                   |
 | 4     | Chosen on-device toolchain story (§4.2) and offline provider (§4.4).                               |
 
+## 7a. Local runtime options compared
+
+**UX goal (from you):** running Crush on the phone should be intuitive, easy and pretty. Termux (or anything else) can be plumbing under the hood. You should never see a terminal, SSH or a socket.
+
+### The options
+
+| | **L1. Self-contained (proot + Linux)** | **L2. Termux, auto-configured** | **L3. Termux + our plugin, same signing key** | **L4. Fork Termux** |
+|---|---|---|---|---|
+| What you install | Our APK only | Termux + our APK | Our builds of Termux + our plugin (replaces your existing Termux) | Our APK only |
+| One-time manual steps | None | Set `allow-external-apps = true` in Termux once, grant the "Run commands in Termux" permission | Uninstall/back up your current Termux | None |
+| How the app reaches Crush | Unix socket in our own data dir | SSH to Termux `sshd` on `127.0.0.1` (key auto-generated), or loopback TCP | Unix socket directly (shared Linux UID) | In-process / unix socket |
+| Tools (git, go, node…) | `apk add …` (Alpine) or `apt` (Debian) inside proot; the app gets a "Tools" screen | Full Termux `pkg` repo | Full Termux `pkg` repo | Full Termux `pkg` repo |
+| Performance | proot uses ptrace, so syscall-heavy work (builds, `git status` on big repos) is ~1.5–3× slower. LLM calls are unaffected. | Native | Native | Native |
+| First-run download | Rootfs (~3 MB Alpine / ~30 MB Debian) + Crush (tens of MB) + any tools | Crush + openssh via `pkg` | Crush via `pkg` | Bundled |
+| Build/maintenance effort for us | **High**: proot packaging, rootfs bootstrap, updates | **Low–medium**: RUN_COMMAND orchestration + SSH client | **Medium**: build and sign Termux ourselves on every update | **Very high**: maintain a GPLv3 fork. Termux packages are hard-wired to `com.termux`, so either keep that ID (can't coexist with real Termux) or rebuild the package repo. |
+| Works alongside your normal Termux | Yes | Yes (it *is* your Termux) | No (replaces it) | No if it keeps the `com.termux` ID |
+| Ease for you | ★★★★★ | ★★★☆☆ | ★★★★☆ | ★★★★★ |
+
+Notes:
+
+- L1 needs to exec binaries from app storage, so it targets SDK 28 like Termux does. That's fine for sideloading (D5), but not for Play.
+- L2 is the only option where we don't ship or build any Linux userland ourselves.
+- L3 works because Termux plugins share Termux's Linux user via `sharedUserId` and must be signed with the same key. We can only do that by building both APKs ourselves.
+
+### Where Shizuku fits
+
+[Shizuku](https://shizuku.rikka.app/) lets an app run privileged commands as the ADB `shell` user. You start it via Wireless debugging; root is optional. It **doesn't** provide a Linux userland, and `shell` can't read Termux's or our private data. So it can't *replace* any option above. It is a strong **add-on** for all of them:
+
+| Problem | Without Shizuku | With Shizuku (one tap in our app) |
+|---|---|---|
+| Android 12+ **phantom process killer** kills background child processes (Termux/proot shells, LSPs) with signal 9 | User runs ADB commands or (Android 14+) finds "Disable child process restrictions" in Developer options | App runs `device_config put activity_manager max_phantom_processes 2147483647` (and `settings put global settings_enable_monitor_phantom_procs false`) |
+| Battery optimisation pauses long agent runs | User navigates system settings | App runs `dumpsys deviceidle whitelist +<pkg>` (and for Termux in L2) |
+| Permission/settings prompts during setup | Several system dialogs | `pm grant` / `appops set` for runtime perms and all-files access |
+| Projects in shared storage (`/sdcard/…`) | All-files-access dialog | Granted via `appops` |
+
+Costs: it's a third app, and without root Shizuku has to be restarted after every reboot through Wireless debugging (once per boot). The device_config fix also resets on some ROMs after reboot, which the app can re-apply whenever Shizuku is up. **Recommendation: optional, auto-detected.** If Shizuku is running, the app offers "Make Crush reliable" and applies the fixes. If not, it shows a short manual guide.
+
+### Summary
+
+- **Best experience:** L1 (+ optional Shizuku). One app, zero manual steps; trade-offs are proot speed and our build effort.
+- **Least effort to build:** L2 (+ optional Shizuku). Native speed and the full Termux repo, at the cost of a one-time Termux setting and two apps.
+- L3 and L4 are only worth it if both the L1 speed penalty and the L2 setup step are unacceptable.
+
 ## 8. Decisions
 
 | #  | Topic              | Decision                                   | Date       |
