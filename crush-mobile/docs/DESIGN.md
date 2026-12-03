@@ -260,7 +260,7 @@ L3 and L4 are ruled out: you don't want to modify or fork Termux. The comparison
 
 - **Executing binaries:** apps targeting Android 10+ can't `exec()` files in their own data dir. Termux's Play build works around it via `system_linker_exec` (running binaries through `/system/bin/linker64`), and L1 can do the same. So L1 does **not** have to target SDK 28 after all. Proot already supports this mode.
 - **L2:** our app does no exec at all, so it can target the latest SDK freely. It inherits Termux's own platform risk.
-- **Termux variants:** the F-Droid/GitHub builds are the official ones. The Play Store build is a separate project, and whether RUN_COMMAND behaves the same there is **unverified**. Users of that build may need extra handling.
+- **Termux variants:** the F-Droid/GitHub builds are the official ones. The Play Store build is a separate project, and whether RUN_COMMAND behaves the same there is **unverified**. **Not a target (D9): we support the F-Droid build.**
 
 #### 10. Build and maintenance effort (for us)
 
@@ -299,6 +299,7 @@ Sources: Termux RUN_COMMAND wiki and Termux:Tasker README (permission + `allow-e
 | D5 | Distribution       | **Personal sideload**                      | 2026-12-03 |
 | D6 | Upstream coupling  | **Pin a tested Crush tag**. Regenerate the client per tag and warn on `/v1/version` mismatch. | 2026-12-03 |
 | D7 | Min SDK            | **API 29 (Android 10)**                    | 2026-12-03 |
+| D9 | Supported Termux | **F-Droid build** (`com.termux`). The Play Store build is not a target, so its RUN_COMMAND uncertainty is moot. | 2026-12-03 |
 | D8 | Offline            | **Not a requirement** (withdrawn). §4.4 is out of scope. | 2026-12-03 |
 
 Implications:
