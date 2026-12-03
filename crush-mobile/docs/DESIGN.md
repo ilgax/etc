@@ -385,6 +385,7 @@ Sources: Termux RUN_COMMAND wiki and Termux:Tasker README (permission + `allow-e
 | D11 | Local link | ~~SSH to Termux sshd~~ **Reopened, decide later.** Candidates: A SSH, B socat/stunnel mutual TLS, D reverse link (see §5b). | 2026-12-03 |
 | D12 | Crush install in Termux | **Official pinned `android/arm64` release binary**, downloaded by the app into Termux. No Node.js. | 2026-12-03 |
 | D14 | Remote modes | **Two**: R-A remote Crush (everything on the server) and R-B local Crush with remote execution (§5a). R-B approach pending. | 2026-12-03 |
+| D15 | Remote mode B | **Deferred.** Build local + R-A first. B6 depends on whether upstream accepts native remote workspaces. | 2026-12-03 |
 | D13 | Shizuku | **Optional add-on**, auto-detected. If it's running, offer "Make Crush reliable" (phantom-process limit, battery whitelist for our app + Termux, permission grants). Otherwise show a manual guide. | 2026-12-03 |
 
 Implications:
@@ -402,4 +403,4 @@ Implications:
 6. ~~Min SDK~~: decided (D7).
 7. ~~Upstream-coupling policy~~: decided (D6).
 8. **How local mode connects to Crush in Termux**: deferred (D11). Options in §5b.
-9. **R-B approach**: B1 rejected, B3 needs root (Shizuku doesn't help). Remaining: B2 plugins, B5 MCP over SSH, B6 patched Crush, or B4. See §5a follow-up.
+9. **R-B approach**: **deferred** (D15). B1 rejected, B3 needs root. Candidates: B2 plugins, B5 MCP over SSH, B6 patched Crush (you may propose native remote workspaces to the Crush maintainers), B4.
