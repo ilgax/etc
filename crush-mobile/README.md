@@ -21,8 +21,9 @@ Requires JDK 21 (Gradle toolchain), and for the integration tests a Crush v0.104
 ./gradlew :app:assembleDebug                       # needs the Android SDK (platform 37.1)
 ```
 
-Integration tests locate the server binary via `-PcrushBin=/path/to/crush`, else `$CRUSH_BIN`, else the session
-scratchpad default; **without a binary they skip** (JUnit assumptions). SSH tests need `/usr/sbin/sshd` and
+Integration tests locate the server binary via `-PcrushBin=/path/to/crush`, else `$CRUSH_BIN`;
+**without a binary they skip** (JUnit assumptions). Build the pinned binary with
+`git clone --depth 1 -b v0.104.0 https://github.com/charmbracelet/crush && cd crush && CGO_ENABLED=0 go build -o /path/to/crush .` SSH tests need `/usr/sbin/sshd` and
 `ssh-keygen`; they create `/run/sshd` if missing and skip when that is not possible. The tests start throw-away
 servers (temp `HOME`, unix socket, sshd on a free loopback port) and kill them on teardown. The mock-LLM tests
 configure Crush through `crushrc` (`provider add ... --type completions`, `model large/small`).
