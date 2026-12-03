@@ -190,6 +190,26 @@ Candidate approaches:
 
 Leaning: **B1** keeps Crush's real tools and UI while commands run on the server. It needs `rsync` + `openssh` in Termux (`pkg install`). Hook scripts and the sync rules would ship with the app and be installed into Termux. *Decision pending.*
 
+#### R-B follow-up (feedback 2026-12-03)
+
+- **B1 rejected**: the agent edits a *copy* on the phone, so it isn't really working on the server.
+- **B3 + Shizuku: not possible without root.** Shizuku runs as the ADB `shell` user unless the phone is rooted. Mounting a FUSE filesystem (sshfs/rclone) needs `CAP_SYS_ADMIN` plus a setuid `fusermount`, and SELinux denies mounts from the `shell` domain. With a rooted phone Shizuku *can* run as root, but that's root again.
+- Other no-root tricks don't help either. `LD_PRELOAD` VFS shims can't hook Crush because it's a static Go binary that makes syscalls directly. proot can only remap paths to *local* files.
+
+Remaining options that really operate on the server, with Crush, config and sessions on the phone:
+
+| | **B2. Remote tools via plugins** | **B5. Remote tools via MCP over SSH** | **B6. Patched Crush with SFTP backend** |
+|---|---|---|---|
+| How | Disable built-in `bash/view/edit/write/glob/grep/ls`. Add plugin tools whose commands run `ssh host …` | Disable the same built-ins. Add an MCP server of type stdio, `command: ssh`, `args: [host, <mcp-server>]`. A filesystem/shell MCP server runs **on the server** and talks over the SSH pipe. | Patch Crush's file tools and shell to use SFTP + SSH exec when the workspace is remote (and propose it upstream) |
+| Real files and commands on the server | ✅ | ✅ | ✅ |
+| Config, keys and sessions on phone | ✅ | ✅ | ✅ |
+| Nice edit/diff cards | ✅ if the app renders our own tool names specially (we own the UI) | ✅ same | ✅ native |
+| Crush's file history (`file` events) and tuned built-in tools | ❌ | ❌ | ✅ |
+| LSP | Off (or `ssh host gopls`, but paths differ) | Same | Possible |
+| Server needs | sshd only | sshd + an MCP server binary (the app could install one) | sshd only |
+| Upstream coupling | Config only | Config only | **A Crush patch** to rebase on every pinned version (D6) |
+| Effort | Medium | Medium (less code if we reuse existing MCP servers) | High |
+
 ## 5b. Local link options (deferred, D11)
 
 | # | Option | Security | Notes |
@@ -382,4 +402,4 @@ Implications:
 6. ~~Min SDK~~: decided (D7).
 7. ~~Upstream-coupling policy~~: decided (D6).
 8. **How local mode connects to Crush in Termux**: deferred (D11). Options in §5b.
-9. **R-B approach**: B1 mirror + remote exec, B2 remote tool set, B3 sshfs (root), or B4 ship Crush per run? See §5a.
+9. **R-B approach**: B1 rejected, B3 needs root (Shizuku doesn't help). Remaining: B2 plugins, B5 MCP over SSH, B6 patched Crush, or B4. See §5a follow-up.
