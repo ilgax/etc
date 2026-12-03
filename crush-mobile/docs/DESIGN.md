@@ -382,7 +382,7 @@ Sources: Termux RUN_COMMAND wiki and Termux:Tasker README (permission + `allow-e
 | D8 | Offline            | **Not a requirement** (withdrawn). §4.4 is out of scope. | 2026-12-03 |
 | D9 | Supported Termux | **F-Droid build** (`com.termux`). The Play Store build is not a target, so its RUN_COMMAND uncertainty is moot. | 2026-12-03 |
 | D10 | Local runtime | **L2 only**: drive the user's existing F-Droid Termux. L1 (built-in proot), L3 and L4 are out of scope, and §4.1 (bundling `libcrush.so`) no longer applies. | 2026-12-03 |
-| D11 | Local link | ~~SSH to Termux sshd~~ **Reopened, decide later.** Candidates: A SSH, B socat/stunnel mutual TLS, D reverse link (see §5b). | 2026-12-03 |
+| D11 | Local link | **SSH to Termux on 127.0.0.1.** A separate `sshd` instance with its own config and port (not the user's 8022 setup), `ListenAddress 127.0.0.1`, key-only, only the app's Keystore key. Also gives shell, PTY (terminal tab) and SFTP. | 2026-12-03 |
 | D12 | Crush install in Termux | **Official pinned `android/arm64` release binary**, downloaded by the app into Termux. No Node.js. | 2026-12-03 |
 | D14 | Remote modes | **Two**: R-A remote Crush (everything on the server) and R-B local Crush with remote execution (§5a). R-B approach pending. | 2026-12-03 |
 | D15 | Remote mode B | **Deferred.** Build local + R-A first. B6 depends on whether upstream accepts native remote workspaces. | 2026-12-03 |
@@ -402,5 +402,5 @@ Implications:
 5. ~~Distribution~~: decided (D5).
 6. ~~Min SDK~~: decided (D7).
 7. ~~Upstream-coupling policy~~: decided (D6).
-8. **How local mode connects to Crush in Termux**: deferred (D11). Options in §5b.
+8. ~~How local mode connects to Crush in Termux~~: decided (D11).
 9. **R-B approach**: **deferred** (D15). B1 rejected, B3 needs root. Candidates: B2 plugins, B5 MCP over SSH, B6 patched Crush (you may propose native remote workspaces to the Crush maintainers), B4.
