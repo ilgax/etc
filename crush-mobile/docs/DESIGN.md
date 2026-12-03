@@ -368,6 +368,70 @@ Both options share ~80% of the code: the API client, UI, transport abstraction a
 
 Sources: Termux RUN_COMMAND wiki and Termux:Tasker README (permission + `allow-external-apps`); termux/termux-app#5245 and the GrapheneOS forum (proot overhead reports); termux-play-store project (`system_linker_exec`, targetSdk); Termux "Android 10" wiki (exec restriction); Charm install docs (npm / binaries).
 
+## 7b. Library options
+
+Researched 2026-12-03. ✅ = verified in source, ⚠️ = needs a spike.
+
+### SSH (the most important choice)
+
+Crush listens on a **unix socket**, so the client must open OpenSSH's `direct-streamlocal@openssh.com` channel (the equivalent of `ssh -L local:/path/crush.sock`).
+
+| | **JSch (mwiede fork)** | **sshj** | **Apache MINA SSHD** |
+|---|---|---|---|
+| Latest | `2.28.9`, very active (commit 2026-12-03) | `0.41.2`, active (2026-12-01) | `2.20.1` stable, `3.0.0-M7` milestone |
+| Unix-socket forwarding | ✅ **Built in** (`ChannelDirectStreamLocal`) | ❌ Not built in. Doable by subclassing `AbstractDirectChannel(conn, "direct-streamlocal@openssh.com")` (protected constructor ✅), ~50 lines | ❌ Not built in. Custom client channel needed |
+| Exec + PTY (terminal tab), SFTP | ✅ | ✅ | ✅ (richest) |
+| Dependencies | **None** (optional BouncyCastle) | slf4j, asn-one, BouncyCastle | Several modules + slf4j |
+| Android | Widely used on Android (e.g. git and SFTP apps) | Widely used. Needs the full BouncyCastle provider registered over Android's stripped one | Upstream says Android is **"not verified"** |
+| Android Keystore key (non-exportable, ECDSA P-256) | Via a custom `Identity` (public interface) ⚠️ | JCA `PrivateKey` handle should work ⚠️ | JCA `KeyPair` should work ⚠️ |
+| API style | Old-fashioned, blocking | Clean, blocking | Async futures, large surface |
+| Size impact | Smallest | Medium (BouncyCastle is big) | Largest |
+
+Wiring: the SSH channel's streams are wrapped as a `java.net.Socket` and given to the HTTP client through a custom `SocketFactory`. That keeps everything in-process. We deliberately **don't** open an in-app `127.0.0.1` port-forward, because any app on the phone could use it.
+
+### HTTP + SSE
+
+| | **OkHttp 5 + okhttp-sse** | **Ktor client 3 (OkHttp engine) + SSE plugin** |
+|---|---|---|
+| Custom socket (SSH channel) | ✅ `socketFactory()` + custom `Dns` | ✅ via its OkHttp engine config (same mechanism underneath) |
+| SSE | `EventSource` | `sse { }` returns a `Flow` |
+| Coroutines | Via small wrappers | Native |
+| Multiplatform | No | Yes (irrelevant: Android-only, D1) |
+| Size / layers | Smaller, one layer | Ktor sits on top of OkHttp |
+| Fit with codegen | Retrofit or `openapi-generator` `jvm-okhttp4` | `openapi-generator` `jvm-ktor` |
+
+### JSON
+
+| | **kotlinx.serialization** | **Moshi** |
+|---|---|---|
+| Codegen | Compiler plugin, no reflection | KSP codegen |
+| Polymorphic SSE envelopes (`type` + `payload`) | ✅ `JsonContentPolymorphicSerializer` | ✅ `PolymorphicJsonAdapterFactory` |
+| Unknown fields/events | `ignoreUnknownKeys` | Lenient by default |
+| Pairs with | Ktor / any | OkHttp/Retrofit |
+
+### API code
+
+| | **Generate from `openapi.json` (v0.104.0)** | **Hand-written** | **Hybrid** |
+|---|---|---|---|
+| Models (~70 endpoints, many types) | Always matches the pinned tag | Tedious, drift-prone | Generated |
+| SSE event union | Generators model this poorly | Clean sealed classes | Hand-written |
+| Version bumps (D6) | Regenerate + diff | Manual audit | Regenerate models, review the events file |
+| Generator quirks | Odd names, nullable everywhere | None | Contained to models |
+
+### Dependency injection
+
+| | **Hilt** | **Koin** | **Manual** |
+|---|---|---|---|
+| Checking | Compile-time | Runtime (verify in tests) | Compile-time (plain code) |
+| Build cost | KSP/kapt, slower builds | None | None |
+| Compose/ViewModel support | First-class | Good | Hand-rolled factories |
+| Fits ~6 modules | Yes | Yes | Gets verbose as it grows |
+
+### Possibly later
+
+- **Terminal tab** (if wanted): Termux's own `terminal-emulator` + `terminal-view` libraries (Apache-2.0) render a PTY from our SSH exec channel. This is a library, not a fork.
+- Markdown in chat: e.g. `compose-markdown` / `richtext` ⚠️ pick at UI time. A diff viewer will probably be custom.
+
 ## 8. Decisions
 
 | #  | Topic              | Decision                                   | Date       |
@@ -386,6 +450,8 @@ Sources: Termux RUN_COMMAND wiki and Termux:Tasker README (permission + `allow-e
 | D12 | Crush install in Termux | **Official pinned `android/arm64` release binary**, downloaded by the app into Termux. No Node.js. | 2026-12-03 |
 | D14 | Remote modes | **Two**: R-A remote Crush (everything on the server) and R-B local Crush with remote execution (§5a). R-B approach pending. | 2026-12-03 |
 | D15 | Remote mode B | **Deferred.** Build local + R-A first. B6 depends on whether upstream accepts native remote workspaces. | 2026-12-03 |
+| D16 | Crush pin | **v0.104.0** (latest tag, 2026-11-27, commit `cb76d94`). Generate the client from that tag's `openapi.json`. | 2026-12-03 |
+| D17 | App ID | **`dev.ilgax.crushmobile`** | 2026-12-03 |
 | D13 | Shizuku | **Optional add-on**, auto-detected. If it's running, offer "Make Crush reliable" (phantom-process limit, battery whitelist for our app + Termux, permission grants). Otherwise show a manual guide. | 2026-12-03 |
 
 Implications:
