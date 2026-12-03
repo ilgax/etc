@@ -210,7 +210,7 @@ Remaining options that really operate on the server, with Crush, config and sess
 | Upstream coupling | Config only | Config only | **A Crush patch** to rebase on every pinned version (D6) |
 | Effort | Medium | Medium (less code if we reuse existing MCP servers) | High |
 
-## 5b. Local link options (deferred, D11)
+## 5b. Local link options (decided: A, see D11)
 
 | # | Option | Security | Notes |
 |---|---|---|---|
