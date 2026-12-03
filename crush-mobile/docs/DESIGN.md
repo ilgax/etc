@@ -112,7 +112,7 @@ Event handling rules that matter for mobile:
 | `mvdan/sh` builtins                             | MCP servers that are local executables                       |
 | HTTP MCP servers, remote LLM providers          | Anything needing root                                        |
 
-Options for a usable toolchain on-device (**open decision, see §8 Q2**):
+Options for a usable toolchain on-device (**decided: A, see D3**):
 
 - **A. Termux integration**: projects live in Termux storage. The agent's shell commands go to Termux through its `RUN_COMMAND` intent, or Crush runs inside Termux and the app connects to its socket. Full Linux userland, but the user has to install Termux.
 - **B. Bundled minimal userland**: ship BusyBox plus a static `git` (e.g. via `libgit2`/`go-git`). Self-contained, but the APK grows and is never complete.
@@ -124,7 +124,7 @@ Workspaces need a real filesystem path the Crush process can read. Candidates: t
 
 ### 4.4 Offline
 
-The agent needs an LLM. For it to work with no internet on-device, the provider has to be local. Candidates are an on-device model server (llama.cpp / Ollama under Termux, which Crush supports as an OpenAI-compatible provider) or a LAN host. **This needs your input, see §8 Q1.**
+The agent needs an LLM. For it to work with no internet on-device, the provider has to be local. Candidates are an on-device model server (llama.cpp / Ollama under Termux, which Crush supports as an OpenAI-compatible provider) or a LAN host. **Out of scope (D8).**
 
 ## 5. Remote mode
 
@@ -174,6 +174,9 @@ Mobile-specific remote concerns:
 | D3 | On-device toolchain | **Termux integration** (option A, §4.2)   | 2026-12-03 |
 | D4 | Remote transport   | **SSH tunnel** (R1, §5)                    | 2026-12-03 |
 | D5 | Distribution       | **Personal sideload**                      | 2026-12-03 |
+| D6 | Upstream coupling  | **Pin a tested Crush tag**. Regenerate the client per tag and warn on `/v1/version` mismatch. | 2026-12-03 |
+| D7 | Min SDK            | **API 29 (Android 10)**                    | 2026-12-03 |
+| D8 | Offline            | **Not a requirement** (withdrawn). §4.4 is out of scope. | 2026-12-03 |
 
 Implications:
 
@@ -182,16 +185,13 @@ Implications:
 
 ## 9. Open questions (need your decision)
 
-1. **Offline meaning (still unanswered).** You said remote should work "even when the device has no internet". Remote needs *some* network path to the host (LAN, USB tether, VPN). Which do you mean?
-   - (a) Remote over **LAN/Wi-Fi without internet**, and the host itself has internet for the LLM.
-   - (b) **Fully offline** with a local LLM (on the phone or on a LAN host).
-   - (c) Local mode is the offline one, and remote is the online one.
+1. ~~Offline meaning~~: withdrawn (D8).
 2. ~~On-device toolchain~~: decided (D3).
 3. ~~Remote transport~~: decided (D4).
 4. **Crush binary source for local mode**: build from upstream source in our Gradle/CI (pinned tag), or download the official `android/arm64` release artifact at build time?
 5. ~~Distribution~~: decided (D5).
-6. **Min SDK**: e.g. 26 (Android 8) or 29+?
-7. **Upstream-coupling policy**: the client/server mode is marked **experimental**. Pin to a tested Crush version and check `/v1/version` at connect, or track `main`?
+6. ~~Min SDK~~: decided (D7).
+7. ~~Upstream-coupling policy~~: decided (D6).
 8. **How local mode connects to Crush in Termux.** Termux's socket lives in Termux's private storage, which another app can't open. Candidates:
    - (a) **SSH to Termux's `sshd` on `127.0.0.1:8022`**: reuses the remote SSH tunnel code, so local becomes just a "localhost" remote profile. Needs `pkg install openssh crush` in Termux.
    - (b) Crush in Termux on `tcp://127.0.0.1:port`: simple, but **any app on the phone** can control the agent (no auth).
