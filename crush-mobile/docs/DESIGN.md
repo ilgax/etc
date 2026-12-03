@@ -202,11 +202,91 @@ Notes:
 
 Costs: it's a third app, and without root Shizuku has to be restarted after every reboot through Wireless debugging (once per boot). The device_config fix also resets on some ROMs after reboot, which the app can re-apply whenever Shizuku is up. **Recommendation: optional, auto-detected.** If Shizuku is running, the app offers "Make Crush reliable" and applies the fixes. If not, it shows a short manual guide.
 
-### Summary
+### L1 vs L2 in depth
 
-- **Best experience:** L1 (+ optional Shizuku). One app, zero manual steps; trade-offs are proot speed and our build effort.
-- **Least effort to build:** L2 (+ optional Shizuku). Native speed and the full Termux repo, at the cost of a one-time Termux setting and two apps.
-- L3 and L4 are only worth it if both the L1 speed penalty and the L2 setup step are unacceptable.
+L3 and L4 are ruled out: you don't want to modify or fork Termux. The comparison below covers the two remaining options.
+
+- **L1 "Built-in"**: one APK with its own Linux userland under proot.
+- **L2 "Use my Termux"**: our APK drives your existing, unmodified Termux.
+
+#### 1. First-run experience
+
+**L1:** Install APK → open → "Set up" → progress bar (downloads the rootfs + Crush) → pick a provider/API key → chat. **0 trips into other apps.**
+
+**L2:** Install APK → open → the app detects Termux (or links you to F-Droid) → you open Termux and paste one line we show (`echo allow-external-apps=true >> ~/.termux/termux.properties`) → back in our app, tap "Allow" on the *Run commands in Termux* permission → the app installs `openssh`, generates a key, adds it to `authorized_keys`, downloads Crush and starts `sshd` + `crush server` → provider → chat. **1 paste in Termux + 1 permission dialog.** Some devices also need Termux's "Display over other apps" so it can start from the background.
+
+#### 2. Getting Crush itself
+
+- **Crush is not in the Termux package repo** as far as we could find. Its documented installs are npm (`@charmland/crush`) or release binaries.
+- **L2:** download the official `android/arm64` release binary into Termux `$PREFIX/bin` (no Node needed), pinned to the tested tag (D6). Updating means replacing the file.
+- **L1:** use the official `linux/arm64` binary inside the rootfs. Same pinning.
+
+#### 3. Tools the agent can use
+
+- **L2:** the Termux `pkg` repo (thousands of packages built for Android/bionic: git, go, rust, node, python, clang…). Gaps: prebuilt **glibc-only binaries don't run**. This affects e.g. some npm/pip packages with native prebuilds and vendor toolchains such as downloaded SDKs and some LSPs.
+- **L1:** a real Linux distro (Alpine `apk` / Debian `apt`). Generic `linux-arm64` binaries and prebuilds work (with Debian/glibc), so it's closer to the environment Crush is usually run in. Gaps: anything needing real kernel features (namespaces, Docker) or root.
+
+#### 4. Performance
+
+- **L2:** native speed.
+- **L1:** proot intercepts **every syscall via ptrace**. CPU-bound work is close to native, but syscall-heavy work (process spawning, `stat` storms such as `git status`, `npm install`, builds, starting editors) is noticeably slower. Third-party reports say multi-second startups that are near-instant natively, and ~44% lower UnixBench vs chroot. LLM latency, which dominates agent turns, is unaffected. *We'd benchmark our own workload before committing.*
+
+#### 5. Reliability while the phone is in your pocket
+
+| Risk | L1 | L2 |
+|---|---|---|
+| App killed in background | Our foreground service holds the server | **Two** apps must survive: Termux's session service *and* our service |
+| Android 12+ phantom process killer (limit of 32 child processes, SIGKILL) | Affects proot children | Affects Termux children |
+| Fix | Shizuku one-tap / Android 14+ developer toggle (same for both) | same |
+| OEM battery killers (Xiaomi, Samsung…) | One app to whitelist | Two apps to whitelist |
+
+#### 6. Security
+
+- **L1:** the server socket is in our private data dir, so no other app can reach it. Only our app has the userland.
+- **L2:** `allow-external-apps=true` lets **any app holding the RUN_COMMAND permission** run commands as Termux. The user grants that permission per app, but it's a broader door than L1. The Crush server stays on a unix socket inside Termux. We reach it via `sshd` bound to `127.0.0.1` with key-only auth, so other apps can't use it without our key (sshd itself is one more listener). Termux's own docs warn not to enable `allow-external-apps` if an untrusted app has the permission.
+
+#### 7. Your projects and files
+
+- **L2:** projects live in Termux `$HOME`. You can also open them in Termux yourself, use your existing git/SSH config, and so on. This is a big plus if you already use Termux.
+- **L1:** projects live in our app's data. We'd expose them to other apps via a `DocumentsProvider` (as Termux does), plus optional shared-storage access.
+- **Both:** `/sdcard` works but is slow (FUSE) and can't hold unix sockets or exec bits, so it isn't recommended for repos.
+
+#### 8. Storage
+
+- **L1:** a duplicate userland. ~30–50 MB for a minimal setup, growing to hundreds of MB to GBs with toolchains, separate from your Termux.
+- **L2:** reuses what you already have. Only Crush (tens of MB) is added.
+
+#### 9. Android platform risk
+
+- **Executing binaries:** apps targeting Android 10+ can't `exec()` files in their own data dir. Termux's Play build works around it via `system_linker_exec` (running binaries through `/system/bin/linker64`), and L1 can do the same. So L1 does **not** have to target SDK 28 after all. Proot already supports this mode.
+- **L2:** our app does no exec at all, so it can target the latest SDK freely. It inherits Termux's own platform risk.
+- **Termux variants:** the F-Droid/GitHub builds are the official ones. The Play Store build is a separate project, and whether RUN_COMMAND behaves the same there is **unverified**. Users of that build may need extra handling.
+
+#### 10. Build and maintenance effort (for us)
+
+| Work item | L1 | L2 |
+|---|---|---|
+| Kotlin client, UI, SSE, notifications | same | same |
+| SSH client | Not needed for local (remote still needs it) | Reused from remote (D4) |
+| Runtime | Package proot (+ linker exec), rootfs download/verify, distro choice, tool installer UI, upgrades | RUN_COMMAND orchestration, setup state machine, Termux detection/health checks |
+| Ongoing | Track proot + rootfs updates and Android exec changes | Track Termux behaviour changes |
+| Rough size | **Large** | **Small–medium** |
+
+#### 11. Overall
+
+| | L1 Built-in | L2 Use my Termux |
+|---|---|---|
+| Setup ease | ★★★★★ | ★★★☆☆ |
+| Speed | ★★★☆☆ | ★★★★★ |
+| Tool compatibility | ★★★★☆ (real Linux) | ★★★★☆ (huge repo, no glibc) |
+| Background reliability | ★★★★☆ | ★★★☆☆ |
+| Security | ★★★★★ | ★★★★☆ |
+| Fits your existing setup | ★★☆☆☆ | ★★★★★ |
+| Effort to build | ★★☆☆☆ | ★★★★☆ |
+
+Both options share ~80% of the code: the API client, UI, transport abstraction and Shizuku add-on. The runtime layer sits behind one `LocalRuntime` interface, so building one first and adding the other later is cheap to keep open.
+
+Sources: Termux RUN_COMMAND wiki and Termux:Tasker README (permission + `allow-external-apps`); termux/termux-app#5245 and the GrapheneOS forum (proot overhead reports); termux-play-store project (`system_linker_exec`, targetSdk); Termux "Android 10" wiki (exec restriction); Charm install docs (npm / binaries).
 
 ## 8. Decisions
 
