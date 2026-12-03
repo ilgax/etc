@@ -303,11 +303,13 @@ Sources: Termux RUN_COMMAND wiki and Termux:Tasker README (permission + `allow-e
 | D7 | Min SDK            | **API 29 (Android 10)**                    | 2026-12-03 |
 | D9 | Supported Termux | **F-Droid build** (`com.termux`). The Play Store build is not a target, so its RUN_COMMAND uncertainty is moot. | 2026-12-03 |
 | D10 | Local runtime | **L2 only**: drive the user's existing F-Droid Termux. L1 (built-in proot), L3 and L4 are out of scope, and §4.1 (bundling `libcrush.so`) no longer applies. | 2026-12-03 |
+| D11 | Local link | **SSH to Termux `sshd` on 127.0.0.1** with an app-generated key (key-only auth). The local profile is a "localhost" variant of the remote SSH transport (D4). | 2026-12-03 |
+| D12 | Crush install in Termux | **Official pinned `android/arm64` release binary**, downloaded by the app into Termux. No Node.js. | 2026-12-03 |
 | D8 | Offline            | **Not a requirement** (withdrawn). §4.4 is out of scope. | 2026-12-03 |
 
 Implications:
 
-- D3 + D5: because Crush runs inside Termux, bundling `libcrush.so` in the APK (§4.1) is likely unnecessary. How the app reaches a Termux-hosted server is still open (Q8).
+- D3 + D5 + D10: Crush runs inside Termux, so nothing is bundled in the APK (§4.1 superseded).
 - D5: the Play Store W^X and licensing constraints are mostly moot for personal use.
 
 ## 9. Open questions (need your decision)
@@ -315,12 +317,8 @@ Implications:
 1. ~~Offline meaning~~: withdrawn (D8).
 2. ~~On-device toolchain~~: decided (D3).
 3. ~~Remote transport~~: decided (D4).
-4. **Crush binary source for local mode**: build from upstream source in our Gradle/CI (pinned tag), or download the official `android/arm64` release artifact at build time?
+4. ~~Crush binary source~~: decided (D12).
 5. ~~Distribution~~: decided (D5).
 6. ~~Min SDK~~: decided (D7).
 7. ~~Upstream-coupling policy~~: decided (D6).
-8. **How local mode connects to Crush in Termux.** Termux's socket lives in Termux's private storage, which another app can't open. Candidates:
-   - (a) **SSH to Termux's `sshd` on `127.0.0.1:8022`**: reuses the remote SSH tunnel code, so local becomes just a "localhost" remote profile. Needs `pkg install openssh crush` in Termux.
-   - (b) Crush in Termux on `tcp://127.0.0.1:port`: simple, but **any app on the phone** can control the agent (no auth).
-   - (c) The app runs its own bundled `crush` (§4.1) and sends commands into Termux via `RUN_COMMAND`. More moving parts, and needs a Crush change or wrapper for the shell tool.
-
+8. ~~How local mode connects to Crush in Termux~~: decided (D11).
