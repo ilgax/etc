@@ -43,7 +43,7 @@ class SshdHarness private constructor(private val dir: Path, val port: Int, priv
             Assumptions.assumeTrue(Files.isExecutable(Path.of(SSHD)), "sshd not installed")
             // sshd refuses to start without its privilege-separation directory.
             val privsep = Path.of("/run/sshd")
-            if (!Files.isDirectory(privsep)) runCatching { Files.createDirectories(privsep) }
+            if (!Files.isDirectory(privsep)) try { Files.createDirectories(privsep) } catch (_: Exception) { }
             Assumptions.assumeTrue(Files.isDirectory(privsep), "/run/sshd missing and not creatable")
 
             val dir = Files.createTempDirectory("sshd-test")
