@@ -96,6 +96,8 @@ Event handling rules that matter for mobile:
 
 ### 4.1 Running the binary
 
+> **Superseded by D10.** Crush runs inside the user's Termux, not bundled in the APK. Kept for reference.
+
 - Build `crush` for `android/arm64` (upstream target). We can't download it at runtime on Play-distributed builds, so we ship it in the APK as `jniLibs/arm64-v8a/libcrush.so`, with `useLegacyPackaging = true` so it is extracted into `nativeLibraryDir`.
   - Why: since targetSdk 29, Android forbids `exec` of files in app-writable dirs (W^X). `nativeLibraryDir` is the sanctioned executable location.
 - Started by a **foreground service** (`specialUse` / `dataSync` type) so long agent runs survive the app being backgrounded.
@@ -300,6 +302,7 @@ Sources: Termux RUN_COMMAND wiki and Termux:Tasker README (permission + `allow-e
 | D6 | Upstream coupling  | **Pin a tested Crush tag**. Regenerate the client per tag and warn on `/v1/version` mismatch. | 2026-12-03 |
 | D7 | Min SDK            | **API 29 (Android 10)**                    | 2026-12-03 |
 | D9 | Supported Termux | **F-Droid build** (`com.termux`). The Play Store build is not a target, so its RUN_COMMAND uncertainty is moot. | 2026-12-03 |
+| D10 | Local runtime | **L2 only**: drive the user's existing F-Droid Termux. L1 (built-in proot), L3 and L4 are out of scope, and §4.1 (bundling `libcrush.so`) no longer applies. | 2026-12-03 |
 | D8 | Offline            | **Not a requirement** (withdrawn). §4.4 is out of scope. | 2026-12-03 |
 
 Implications:
