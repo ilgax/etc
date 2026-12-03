@@ -144,6 +144,64 @@ Mobile-specific remote concerns:
 - **No SSE keepalives.** Mobile NATs drop idle TCP. We detect dead streams by pinging `GET /v1/health` periodically, then reconnect + refetch.
 - **Notifications.** While the app is backgrounded, a foreground service holds the SSE stream and posts notifications for `permission_request`, `question_batch_request` and `run_complete`. No push server is needed.
 
+## 5a. Two remote modes
+
+You want two remote options. Both use SSH to reach the remote machine (D4).
+
+### R-A "Remote Crush": everything lives on the server
+
+```
+Phone app ──SSH tunnel──► server: crush server (unix socket)
+                                  ├─ config, API keys, sessions DB
+                                  └─ tools run here
+```
+
+- The app opens an SSH connection and forwards to the server's Crush socket (`direct-streamlocal`). It streams exactly like local mode: same API, same UI.
+- Configs, provider keys, sessions and history are the **server's**. Opening Crush in a terminal on the server shows the same sessions live.
+- Setup helper (optional, over SSH): check for `crush` on the server, install the pinned release if missing, and install a `systemd --user` unit (or a `tmux` fallback) for `crush server`. A server started that way keeps workspaces open when the phone drops off (§3.2), so long runs survive tunnels and pockets.
+- Workspace picker browses the server's filesystem over SFTP.
+
+### R-B "Local Crush, remote hands": Crush lives on the device, works on the server
+
+```
+Phone app ──► Termux: crush server  (config, API keys, sessions stay on phone)
+                        │
+                        └─ tool calls ──SSH──► server: project files + commands
+```
+
+Crush has no built-in "remote workspace", so this has to be assembled from its extension points. Crush supports:
+- `PreToolUse` hooks that can **rewrite tool input** (`updated_input`, shallow merge)
+- `PostToolUse` hooks that can replace output (`updated_output`)
+- `options.disabled_tools`
+- shell-backed **plugin tools**
+- built-in **SSH prompt handling** that routes password/passphrase prompts to the UI
+
+Candidate approaches:
+
+| | **B1. Mirror + remote exec** | **B2. Remote tool set** | **B3. sshfs mount** | **B4. Ship Crush to the server per run** |
+|---|---|---|---|---|
+| How | Project is mirrored into Termux (rsync). Crush's built-in file tools edit the local mirror. A `PreToolUse` hook pushes changes and rewrites every `bash` command to `ssh host 'cd /proj && …'`. A `PostToolUse` hook pulls changes back. | Disable the built-in file/bash tools. Add plugin tools (`remote_bash`, `remote_view`, `remote_edit`, `remote_grep`, …) that act over SSH. | Mount the remote project with sshfs. Crush works on it as if local. Commands still go through the hook from B1. | The app uploads the pinned Crush + your config to the server over SSH and runs it there (= R-A), then copies the sessions DB back afterwards. |
+| Native edit/diff UI and file history | ✅ (local edits) | ❌ (plugin output is plain text) | ✅ | ✅ |
+| Commands run on server | ✅ | ✅ | ✅ | ✅ |
+| Keys and config stay on phone | ✅ | ✅ | ✅ | ❌ (they're on the server during runs) |
+| Works without root | ✅ | ✅ | ❌ (Android FUSE needs root) | ✅ |
+| Cost / risk | Sync latency on big repos. Must sync before and after each command; `.git` and build outputs need rules. LSP runs on the phone (needs the toolchain) or is disabled. | Lots of tool plumbing, and the agent loses Crush's tuned tools | Root only | Sessions split between devices, sync conflicts |
+| Effort | Medium | Medium–high | Low (if rooted) | Medium |
+
+Leaning: **B1** keeps Crush's real tools and UI while commands run on the server. It needs `rsync` + `openssh` in Termux (`pkg install`). Hook scripts and the sync rules would ship with the app and be installed into Termux. *Decision pending.*
+
+## 5b. Local link options (deferred, D11)
+
+| # | Option | Security | Notes |
+|---|---|---|---|
+| A | SSH to Termux `sshd` on 127.0.0.1, key-only | Strong | Same code path as remote |
+| B | `socat`/`stunnel` mutual-TLS proxy on 127.0.0.1 → Crush socket | Strong | Lighter; plain HTTPS client |
+| C | Plain loopback TCP | **None** (any app can drive the agent) | Not recommended |
+| D | Reverse link: helper in Termux dials into the app with a one-time token (passed via RUN_COMMAND) | Strong | No listener in Termux; most custom code |
+| E | Abstract unix socket | None + likely blocked by SELinux between apps | Not recommended |
+
+Not viable: RUN_COMMAND-only (no streaming), sockets on `/sdcard` (FUSE), Termux internals (no forking, D10). Crush's server does no peer check (only its own client verifies the server UID). The barrier is Termux's private `$HOME`.
+
 ## 6. UI (Compose, Material 3)
 
 1. **Connections**: list of profiles (Local, SSH host, URL), with status dot and server version.
@@ -304,8 +362,9 @@ Sources: Termux RUN_COMMAND wiki and Termux:Tasker README (permission + `allow-e
 | D8 | Offline            | **Not a requirement** (withdrawn). §4.4 is out of scope. | 2026-12-03 |
 | D9 | Supported Termux | **F-Droid build** (`com.termux`). The Play Store build is not a target, so its RUN_COMMAND uncertainty is moot. | 2026-12-03 |
 | D10 | Local runtime | **L2 only**: drive the user's existing F-Droid Termux. L1 (built-in proot), L3 and L4 are out of scope, and §4.1 (bundling `libcrush.so`) no longer applies. | 2026-12-03 |
-| D11 | Local link | **SSH to Termux `sshd` on 127.0.0.1** with an app-generated key (key-only auth). The local profile is a "localhost" variant of the remote SSH transport (D4). | 2026-12-03 |
+| D11 | Local link | ~~SSH to Termux sshd~~ **Reopened, decide later.** Candidates: A SSH, B socat/stunnel mutual TLS, D reverse link (see §5b). | 2026-12-03 |
 | D12 | Crush install in Termux | **Official pinned `android/arm64` release binary**, downloaded by the app into Termux. No Node.js. | 2026-12-03 |
+| D14 | Remote modes | **Two**: R-A remote Crush (everything on the server) and R-B local Crush with remote execution (§5a). R-B approach pending. | 2026-12-03 |
 | D13 | Shizuku | **Optional add-on**, auto-detected. If it's running, offer "Make Crush reliable" (phantom-process limit, battery whitelist for our app + Termux, permission grants). Otherwise show a manual guide. | 2026-12-03 |
 
 Implications:
@@ -322,4 +381,5 @@ Implications:
 5. ~~Distribution~~: decided (D5).
 6. ~~Min SDK~~: decided (D7).
 7. ~~Upstream-coupling policy~~: decided (D6).
-8. ~~How local mode connects to Crush in Termux~~: decided (D11).
+8. **How local mode connects to Crush in Termux**: deferred (D11). Options in §5b.
+9. **R-B approach**: B1 mirror + remote exec, B2 remote tool set, B3 sshfs (root), or B4 ship Crush per run? See §5a.
