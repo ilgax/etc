@@ -452,6 +452,7 @@ Wiring: the SSH channel's streams are wrapped as a `java.net.Socket` and given t
 | D15 | Remote mode B | **Deferred.** Build local + R-A first. B6 depends on whether upstream accepts native remote workspaces. | 2026-12-03 |
 | D16 | Crush pin | **v0.104.0** (latest tag, 2026-11-27, commit `cb76d94`). Generate the client from that tag's `openapi.json`. | 2026-12-03 |
 | D17 | App ID | **`dev.ilgax.crushmobile`** | 2026-12-03 |
+| D18 | Libraries | **SSH:** JSch (mwiede fork). **HTTP/SSE:** OkHttp 5 + okhttp-sse. **JSON:** kotlinx.serialization. **API code:** hybrid (models generated from the v0.104.0 `openapi.json`, SSE events hand-written). **DI:** Hilt. | 2026-12-03 |
 | D13 | Shizuku | **Optional add-on**, auto-detected. If it's running, offer "Make Crush reliable" (phantom-process limit, battery whitelist for our app + Termux, permission grants). Otherwise show a manual guide. | 2026-12-03 |
 
 Implications:
