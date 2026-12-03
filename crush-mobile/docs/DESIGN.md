@@ -165,15 +165,35 @@ Mobile-specific remote concerns:
 | 3     | Questions, pinentry/SSH prompts, diffs, notifications, settings, LSP/MCP status.                   |
 | 4     | Chosen on-device toolchain story (§4.2) and offline provider (§4.4).                               |
 
-## 8. Open questions (need your decision)
+## 8. Decisions
 
-1. **Offline meaning.** You said remote should work "even when the device has no internet". Remote needs *some* network path to the host (LAN, USB tether, VPN). Which do you mean?
+| #  | Topic              | Decision                                   | Date       |
+| -- | ------------------ | ------------------------------------------ | ---------- |
+| D1 | Platform / UI      | Android only, Kotlin + Jetpack Compose     | 2026-12-03 |
+| D2 | Modes              | Both local (on-device) and remote          | 2026-12-03 |
+| D3 | On-device toolchain | **Termux integration** (option A, §4.2)   | 2026-12-03 |
+| D4 | Remote transport   | **SSH tunnel** (R1, §5)                    | 2026-12-03 |
+| D5 | Distribution       | **Personal sideload**                      | 2026-12-03 |
+
+Implications:
+
+- D3 + D5: because Crush runs inside Termux, bundling `libcrush.so` in the APK (§4.1) is likely unnecessary. How the app reaches a Termux-hosted server is still open (Q8).
+- D5: the Play Store W^X and licensing constraints are mostly moot for personal use.
+
+## 9. Open questions (need your decision)
+
+1. **Offline meaning (still unanswered).** You said remote should work "even when the device has no internet". Remote needs *some* network path to the host (LAN, USB tether, VPN). Which do you mean?
    - (a) Remote over **LAN/Wi-Fi without internet**, and the host itself has internet for the LLM.
    - (b) **Fully offline** with a local LLM (on the phone or on a LAN host).
    - (c) Local mode is the offline one, and remote is the online one.
-2. **On-device toolchain**: Termux integration (A), bundled minimal userland (B), or chat/edit only (C)?
-3. **Remote transport**: SSH tunnel (R1), Tailscale/WireGuard (R2), auth reverse proxy (R3), or several?
+2. ~~On-device toolchain~~: decided (D3).
+3. ~~Remote transport~~: decided (D4).
 4. **Crush binary source for local mode**: build from upstream source in our Gradle/CI (pinned tag), or download the official `android/arm64` release artifact at build time?
-5. **Distribution**: personal sideload, F-Droid, or Play Store? This affects the binary-execution approach and the licensing review (Crush is **FSL-1.1-MIT**: redistribution is allowed for a "Permitted Purpose", i.e. not a competing commercial product).
+5. ~~Distribution~~: decided (D5).
 6. **Min SDK**: e.g. 26 (Android 8) or 29+?
 7. **Upstream-coupling policy**: the client/server mode is marked **experimental**. Pin to a tested Crush version and check `/v1/version` at connect, or track `main`?
+8. **How local mode connects to Crush in Termux.** Termux's socket lives in Termux's private storage, which another app can't open. Candidates:
+   - (a) **SSH to Termux's `sshd` on `127.0.0.1:8022`**: reuses the remote SSH tunnel code, so local becomes just a "localhost" remote profile. Needs `pkg install openssh crush` in Termux.
+   - (b) Crush in Termux on `tcp://127.0.0.1:port`: simple, but **any app on the phone** can control the agent (no auth).
+   - (c) The app runs its own bundled `crush` (§4.1) and sends commands into Termux via `RUN_COMMAND`. More moving parts, and needs a Crush change or wrapper for the shell tool.
+
