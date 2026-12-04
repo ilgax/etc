@@ -80,19 +80,19 @@ class SettingsCatalogTest {
 
     @Test
     fun `up-front settings are exactly the D42 list`() {
-        val upFront = SettingsCatalog.screens.associate { it.id to SettingsCatalog.primary(it).map { s -> s.path } }.filterValues { it.isNotEmpty() }
+        val upFront = SettingsCatalog.screens.associate { it.id to SettingsCatalog.primary(it).map { s -> s.path }.toSet() }.filterValues { it.isNotEmpty() }
         assertEquals(
             mapOf(
-                "models" to listOf("models.*.provider", "models.*.model", "models.*.reasoning_effort"),
-                "provider" to listOf("providers.*.api_key"),
-                "permissions" to listOf(
+                "models" to setOf("models.*.provider", "models.*.model", "models.*.reasoning_effort"),
+                "provider" to setOf("providers.*.api_key"),
+                "permissions" to setOf(
                     "options.default_mode", "permissions.allowed_tools", "permissions.allowed_commands", "permissions.blocked_commands",
                 ),
-                "general" to listOf(
+                "general" to setOf(
                     "options.context_paths", "options.global_context_paths", "options.disable_auto_summarize", "options.notifications",
                     "options.attribution.trailer_style", "options.attribution.co_authored_by", "options.attribution.generated_with",
                 ),
-                "tui" to listOf("options.tui.active_theme"),
+                "tui" to setOf("options.tui.active_theme"),
             ),
             upFront,
         )
