@@ -12,8 +12,7 @@ import dev.ilgax.crushmobile.domain.profile.ConnectionProfile
 import dev.ilgax.crushmobile.domain.profile.ProfileKind
 import dev.ilgax.crushmobile.domain.profile.ProfileRepository
 import dev.ilgax.crushmobile.domain.profile.SecretStore
-import dev.ilgax.crushmobile.domain.termux.TermuxRunner
-import dev.ilgax.crushmobile.domain.termux.TermuxScripts
+import dev.ilgax.crushmobile.domain.termux.TermuxSetupKeeper
 import dev.ilgax.crushmobile.domain.workspace.WorkspaceSession
 import dev.ilgax.crushmobile.session.Connections
 import dev.ilgax.crushmobile.session.PromptBridge
@@ -60,7 +59,7 @@ class AppViewModel @Inject constructor(
     private val repo: ProfileRepository,
     private val secrets: SecretStore,
     private val connections: Connections,
-    private val termux: TermuxRunner,
+    private val keeper: TermuxSetupKeeper,
     private val knownHosts: KnownHostsStore,
     val prompts: PromptBridge,
 ) : ViewModel() {
@@ -138,14 +137,28 @@ class AppViewModel @Inject constructor(
         connectJob = viewModelScope.launch {
             val profile = repo.get(id) ?: return@launch
             val conn = connections.connectionFor(profile)
+            val isTermux = profile.kind == ProfileKind.LocalTermux
             try {
+                // Keep the Termux setup current (D34): re-applies only config and services when the app or setup changed.
+                if (isTermux) {
+                    try {
+                        keeper.ensureCurrent { _notice.value = "Updating Termux setup" }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Termux not reachable right now: the connect below reports what is wrong
+                    }
+                    _notice.value = null
+                }
                 try {
                     conn.connect()
                 } catch (e: ConnectionFailureException) {
-                    // After a Termux restart nothing listens any more: start our services once, then retry.
-                    if (profile.kind != ProfileKind.LocalTermux || e.failure !is ConnectionFailure.Network) throw e
-                    _notice.value = "Starting sshd and Crush in Termux"
-                    termux.run(TermuxScripts.startServices, 120_000)
+                    // After a Termux restart nothing listens, or the setup is stale: re-apply once, then retry.
+                    val f = e.failure
+                    val recoverable = f is ConnectionFailure.Network || f is ConnectionFailure.ServerUnreachable || f is ConnectionFailure.ServerStartFailed
+                    if (!isTermux || !recoverable) throw e
+                    _notice.value = "Updating Termux setup"
+                    try { keeper.reapply() } catch (x: CancellationException) { throw x } catch (_: Exception) { throw e }
                     conn.connect()
                 }
             } catch (e: CancellationException) {

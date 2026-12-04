@@ -1,6 +1,7 @@
 package dev.ilgax.crushmobile.domain.termux
 
 import dev.ilgax.crushmobile.domain.profile.ConnectionProfile
+import dev.ilgax.crushmobile.transport.StoredHostKey
 
 /**
  * The shell scripts the onboarding runs inside Termux (L2, D11/D12). They are plain POSIX sh,
@@ -19,6 +20,13 @@ public object TermuxScripts {
     public const val CRUSH_VERSION: String = "0.105.0"
     public const val RELEASE_BASE: String = "https://github.com/charmbracelet/crush/releases/download/v$CRUSH_VERSION"
     public const val CRUSH_ASSET: String = "crush_${CRUSH_VERSION}_Android_arm64.tar.gz"
+
+    /**
+     * Version of the setup the scripts below apply (sshd config, services). BUMP IT whenever a
+     * script or the sshd config changes: apps that find an older stamp in `~/.crush-mobile/setup.version`
+     * re-apply the setup by themselves (D34).
+     */
+    public const val SETUP_VERSION: Int = 1
 
     /** Private directory in Termux's home that holds everything the app sets up. */
     public const val APP_DIR_REL: String = ".crush-mobile"
@@ -39,6 +47,7 @@ public object TermuxScripts {
         echo "curl=$(command -v curl >/dev/null 2>&1 && echo 1 || echo 0)"
         if [ -x "$APP/bin/crush" ]; then echo "crush=$("$APP/bin/crush" --version 2>/dev/null | head -n 1)"; else echo "crush="; fi
         if [ -f "$APP/sshd.pid" ] && kill -0 "$(cat "$APP/sshd.pid")" 2>/dev/null; then echo "sshd_running=1"; else echo "sshd_running=0"; fi
+        echo "setup=$(cat "$APP/setup.version" 2>/dev/null | head -n 1)"
     """.trimIndent()
 
     /** Installs OpenSSH and the download tools. */
@@ -176,9 +185,20 @@ public object TermuxScripts {
           echo "sshd started"
         fi
         SERVER_PID="$(cat "$APP/server.pid" 2>/dev/null || true)"
-        if [ -S "$SOCK" ] && alive "$SERVER_PID"; then
+        # Every live `crush server` of our socket (the old launcher could leave two behind).
+        PIDS=""
+        for f in /proc/[0-9]*/cmdline; do
+          pid=${f#/proc/}; pid=${pid%/cmdline}
+          cmd="$(tr '\0' ' ' < "$f" 2>/dev/null)" || continue
+          case "$cmd" in *"server --host unix://$SOCK"*) PIDS="$PIDS $pid";; esac
+        done
+        set -- $PIDS
+        if [ "$#" -eq 1 ] && [ -S "$SOCK" ]; then
+          echo "$1" > "$APP/server.pid"
           echo "crush server already running"
         else
+          if [ "$#" -gt 1 ]; then echo "stopping $# crush servers to leave a single one"; fi
+          for p in $PIDS; do stop_pid "$p" crush; done
           stop_pid "$SERVER_PID" crush
           rm -f "$SOCK"
           nohup "$APP/bin/crush" server --host "unix://$SOCK" >> "$APP/server.log" 2>&1 < /dev/null &
@@ -188,7 +208,17 @@ public object TermuxScripts {
           if [ ! -S "$SOCK" ]; then echo "crush server did not create its socket; log:" >&2; tail -n 15 "$APP/server.log" >&2; exit 5; fi
           echo "crush server started"
         fi
+        printf '%s\n' "$$SETUP_VERSION" > "$APP/setup.version"
     """.trimIndent()
+
+    /** The sshd host key (`hostkey=<type> <base64>`) that [writeSshConfig] prints, as a known-hosts entry. */
+    public fun parseHostKey(stdout: String): StoredHostKey? {
+        val line = stdout.lineSequence().firstOrNull { it.startsWith("hostkey=") }?.removePrefix("hostkey=")?.trim() ?: return null
+        val f = line.split(' ')
+        if (f.size < 2) return null
+        val blob = try { java.util.Base64.getDecoder().decode(f[1]) } catch (_: IllegalArgumentException) { return null }
+        return StoredHostKey(f[0], blob)
+    }
 
     /** Parses the `key=value` lines printed by [probe]. */
     public fun parseProbe(stdout: String): TermuxProbe {
@@ -198,7 +228,7 @@ public object TermuxScripts {
         return TermuxProbe(
             user = kv["user"].orEmpty(), arch = kv["arch"].orEmpty(), sshdInstalled = kv["sshd"] == "1",
             curlInstalled = kv["curl"] == "1", crushVersion = kv["crush"]?.takeIf { it.isNotBlank() },
-            sshdRunning = kv["sshd_running"] == "1",
+            sshdRunning = kv["sshd_running"] == "1", setupVersion = kv["setup"]?.toIntOrNull(),
         )
     }
 }
@@ -212,6 +242,8 @@ public data class TermuxProbe(
     /** First line of `crush --version`, or null when our copy is not installed. */
     val crushVersion: String?,
     val sshdRunning: Boolean,
+    /** The `setup.version` stamp of the last applied setup, or null when none was written. */
+    val setupVersion: Int? = null,
 ) {
     /** The official Android release is arm64 only. */
     val archSupported: Boolean get() = arch == "aarch64" || arch == "arm64"

@@ -94,7 +94,7 @@ public class TermuxProvisioner(
             step(OnboardingStep.SshConfig) {
                 val r = runner.run(TermuxScripts.writeSshConfig(appKey.publicKeyOpenSsh()), 60_000)
                 if (r.exitCode != 0) fail("Writing the sshd configuration failed", r)
-                hostKey = parseHostKey(r.stdout)
+                hostKey = TermuxScripts.parseHostKey(r.stdout)
                 Unit to "port ${ConnectionProfile.TERMUX_PORT}, key-only, 127.0.0.1"
             } ?: return null
             // The key was just generated on this phone through the user's own Termux: trust it up front.
@@ -127,14 +127,6 @@ public class TermuxProvisioner(
         } finally {
             _state.update { it.copy(running = false) }
         }
-    }
-
-    private fun parseHostKey(stdout: String): StoredHostKey? {
-        val line = stdout.lineSequence().firstOrNull { it.startsWith("hostkey=") }?.removePrefix("hostkey=")?.trim() ?: return null
-        val f = line.split(' ')
-        if (f.size < 2) return null
-        val blob = try { Base64.getDecoder().decode(f[1]) } catch (_: IllegalArgumentException) { return null }
-        return StoredHostKey(f[0], blob)
     }
 
     private class StepError(val msg: String, val log: String) : Exception(msg)

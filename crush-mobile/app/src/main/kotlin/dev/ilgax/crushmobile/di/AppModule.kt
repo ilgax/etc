@@ -19,7 +19,9 @@ import dev.ilgax.crushmobile.domain.connection.UserPrompter
 import dev.ilgax.crushmobile.domain.profile.AppKey
 import dev.ilgax.crushmobile.domain.profile.ProfileRepository
 import dev.ilgax.crushmobile.domain.profile.SecretStore
+import dev.ilgax.crushmobile.domain.termux.SetupStamp
 import dev.ilgax.crushmobile.domain.termux.TermuxRunner
+import dev.ilgax.crushmobile.domain.termux.TermuxSetupKeeper
 import dev.ilgax.crushmobile.session.PromptBridge
 import dev.ilgax.crushmobile.session.TermuxRunCommand
 import dev.ilgax.crushmobile.transport.FileKnownHostsStore
@@ -64,6 +66,17 @@ object AppModule {
 
     @Provides @Singleton
     fun knownHosts(@ApplicationContext ctx: Context): KnownHostsStore = FileKnownHostsStore(File(ctx.filesDir, "known_hosts").toPath())
+
+    @Provides @Singleton
+    fun termuxSetupKeeper(@ApplicationContext ctx: Context, runner: TermuxRunner, appKey: AppKey, knownHosts: KnownHostsStore): TermuxSetupKeeper {
+        val prefs = ctx.getSharedPreferences("termux_setup", Context.MODE_PRIVATE)
+        val stamp = object : SetupStamp {
+            override fun load(): String? = prefs.getString("applied", null)
+            override fun save(key: String) { prefs.edit().putString("applied", key).apply() }
+        }
+        val code = ctx.packageManager.getPackageInfo(ctx.packageName, 0).longVersionCode
+        return TermuxSetupKeeper(runner, appKey, knownHosts, stamp, code)
+    }
 
     @Provides @Singleton
     fun connectionDeps(secrets: SecretStore, appKey: AppKey, knownHosts: KnownHostsStore, prompter: UserPrompter): ConnectionDeps =

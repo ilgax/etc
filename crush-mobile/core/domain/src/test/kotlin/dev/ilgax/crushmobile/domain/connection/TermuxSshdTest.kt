@@ -1,7 +1,12 @@
 package dev.ilgax.crushmobile.domain.connection
 
 import dev.ilgax.crushmobile.api.CrushApi
+import dev.ilgax.crushmobile.domain.termux.SetupStamp
+import dev.ilgax.crushmobile.domain.termux.TermuxResult
+import dev.ilgax.crushmobile.domain.termux.TermuxRunner
 import dev.ilgax.crushmobile.domain.termux.TermuxScripts
+import dev.ilgax.crushmobile.domain.termux.TermuxSetupKeeper
+import dev.ilgax.crushmobile.domain.termux.TermuxSetupPolicy
 import dev.ilgax.crushmobile.transport.FileKeyIdentity
 import dev.ilgax.crushmobile.transport.SshConfig
 import dev.ilgax.crushmobile.transport.SshTransport
@@ -159,5 +164,60 @@ class TermuxSshdTest {
         )
         runBlocking { launcher.ensureStarted(sock) { healthy(t) } }
         assertTrue(healthy(t))
+    }
+
+    private class MemStamp : SetupStamp {
+        var key: String? = null
+        override fun load() = key
+        override fun save(key: String) { this.key = key }
+    }
+
+    private fun countServers(): Int {
+        val sock = app.resolve("crush.sock")
+        // The pattern is assembled at run time so this script's own command line cannot match it.
+        val out = asUser(
+            "A='server --host unix://'; B='$sock'; P=\"\$A\$B\"; n=0; " +
+                "for f in /proc/[0-9]*/cmdline; do c=\$(tr '\\0' ' ' < \"\$f\" 2>/dev/null) || continue; " +
+                "case \"\$c\" in *\"\$P\"*) n=\$((n+1));; esac; done; echo \$n",
+        )
+        return out.stdout.trim().toInt()
+    }
+
+    @Test
+    fun `an old install without stamps is repaired by the keeper and strays are stopped`() {
+        setup()
+        assertEquals(0, asUser(TermuxScripts.startServices).exit)
+        val sock = app.resolve("crush.sock")
+        // State of the phone bug: old config, sshd running with it, no stamps, and an orphaned
+        // server (socket unlinked) next to the one that owns the new socket.
+        val cfg = app.resolve("sshd_config")
+        Files.writeString(cfg, Files.readString(cfg).replace("AllowTcpForwarding local", "AllowTcpForwarding no"))
+        asUser("rm -f '${app.resolve("sshd.applied")}' '${app.resolve("setup.version")}' '$sock'")
+        val second = asUser("nohup '${app.resolve("bin/crush")}' server --host 'unix://$sock' >/dev/null 2>&1 < /dev/null & sleep 1.5; echo started")
+        assertEquals(0, second.exit, second.stderr)
+        assertEquals(2, countServers())
+
+        val runner = object : TermuxRunner {
+            override suspend fun run(script: String, timeoutMs: Long): TermuxResult = asUser(script).let { TermuxResult(it.exit, it.stdout, it.stderr) }
+        }
+        val pub = Files.readString(Path.of("$clientKey.pub")).trim()
+        val appKey = object : dev.ilgax.crushmobile.domain.profile.AppKey {
+            override fun identity() = throw UnsupportedOperationException()
+            override fun publicKeyOpenSsh() = pub
+            override fun fingerprint() = "x"
+            override fun regenerate() {}
+        }
+        val stamp = MemStamp()
+        val keeper = TermuxSetupKeeper(runner, appKey, dev.ilgax.crushmobile.transport.InMemoryKnownHostsStore(), stamp, appVersionCode = 7, sshPort = port)
+        var announced = 0
+        assertTrue(runBlocking { keeper.ensureCurrent { announced++ } })
+        assertEquals(1, announced)
+        assertEquals(TermuxSetupPolicy.key(7), stamp.key)
+        assertEquals(TermuxScripts.SETUP_VERSION.toString(), Files.readString(app.resolve("setup.version")).trim())
+        assertEquals(1, countServers(), "strays must be stopped")
+        assertTrue(healthy(transport()), "the repaired sshd must forward the socket")
+        // a second connect needs no Termux round trip at all
+        assertTrue(!runBlocking { keeper.ensureCurrent { announced++ } })
+        assertEquals(1, announced)
     }
 }
