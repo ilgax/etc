@@ -104,12 +104,12 @@ private val routeSaver = listSaver<SnapshotStateList<String>, String>(save = { i
 /** Settings > Crush (D39-D41): configuration of the open workspace's Crush, in four areas. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CrushSettingsHost(session: WorkspaceSession, startArea: String?, onBack: () -> Unit, vm: CrushSettingsViewModel = hiltViewModel()) {
-    val route = rememberSaveable(saver = routeSaver) { mutableListOf("home").also { l -> startArea?.let { l += "area/$it" } }.toMutableStateList() }
+fun CrushSettingsHost(session: WorkspaceSession, cfgScope: ConfigScope, title: String, caption: String, onBack: () -> Unit, vm: CrushSettingsViewModel = hiltViewModel()) {
+    val route = rememberSaveable(saver = routeSaver) { mutableListOf("home").toMutableStateList() }
     val scope = rememberCoroutineScope()
     val expanded by vm.expanded.collectAsStateWithLifecycle()
     val config by session.settings.config.collectAsStateWithLifecycle()
-    val cfgScope by session.settings.scope.collectAsStateWithLifecycle()
+    remember(session, cfgScope) { session.settings.setScope(cfgScope) } // the entry point decides the scope (D48)
     val scopeFiles by session.settings.scopeConfigs.collectAsStateWithLifecycle() // re-read by the rows: where each value comes from
     LaunchedEffect(Unit) { session.settings.reloadScopes() }
     val error by session.settings.error.collectAsStateWithLifecycle()
@@ -138,15 +138,18 @@ fun CrushSettingsHost(session: WorkspaceSession, startArea: String?, onBack: () 
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text(routeTitle(current)) },
+                title = { Text(if (current == "home") title else routeTitle(current), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                 navigationIcon = { IconButton(::back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 actions = { if (current != "search") IconButton({ route += "search" }) { Icon(Icons.Filled.Search, "Search settings") } },
             )
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            val profile by app.selectedProfile.collectAsStateWithLifecycle()
-            ScopeSwitch(cfgScope, profile?.let { if (it.kind == dev.ilgax.crushmobile.domain.profile.ProfileKind.LocalTermux) "this phone" else it.name }, session.settings::setScope)
+            Text(
+                "$caption Shown values are the merged result and say which file they come from; lists show this scope's own entries.",
+                Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             error?.let { Banner(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), kind = BannerKind.Error, onDismiss = session.settings::clearError) }
             RestartBar(pending, env, app)
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -167,23 +170,6 @@ private fun routeTitle(r: String): String = when {
     r.startsWith("area/") -> SettingsArea.valueOf(r.removePrefix("area/")).title
     r.startsWith("entity/") -> r.split('/', limit = 3).let { "${SettingsCatalog.screen(it[1]).title}: ${it.getOrElse(2) { "" }}".trimEnd(' ', ':') }
     else -> "Crush settings"
-}
-
-/** D40: where the next change is saved, visible on every settings screen. */
-@Composable
-private fun ScopeSwitch(scope: ConfigScope, machine: String?, onChange: (ConfigScope) -> Unit) {
-    val name = machine?.let { if (it.length > 18) it.take(17) + "\u2026" else it }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            ConfigScope.entries.forEachIndexed { i, s ->
-                SegmentedButton(scope == s, { onChange(s) }, SegmentedButtonDefaults.itemShape(i, ConfigScope.entries.size), icon = {}, label = { Text(if (s == ConfigScope.Global && name != null) "Global ($name)" else s.label, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, textAlign = TextAlign.Center) })
-            }
-        }
-        Text(
-            (if (scope == ConfigScope.Global && machine != null) "Saved in Crush's global config on $machine; applies to every project there." else scope.hint) + " Shown values are the merged result and say which file they come from; lists show this scope's own entries.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp),
-        )
-    }
 }
 
 @Composable

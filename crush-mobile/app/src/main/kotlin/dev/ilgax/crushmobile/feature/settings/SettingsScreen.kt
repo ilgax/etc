@@ -101,7 +101,7 @@ class SettingsViewModel @Inject constructor(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(onBack: () -> Unit, crushOpen: Boolean, onOpenCrush: (String?) -> Unit, vm: SettingsViewModel = hiltViewModel()) {
+fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) {
     val s by vm.state.collectAsStateWithLifecycle()
     var confirmRegen by remember { mutableStateOf(false) }
     Scaffold(
@@ -154,16 +154,8 @@ fun SettingsScreen(onBack: () -> Unit, crushOpen: Boolean, onOpenCrush: (String?
             SectionLabel("Appearance")
             Muted("The app follows the theme of the Crush workspace you have open (D26).")
 
-            SectionLabel("Crush")
-            Muted("Pinned server version: ${ServerConnection.PINNED_CRUSH_VERSION}")
-            if (crushOpen) {
-                Muted("Configure the Crush of the open workspace.")
-                dev.ilgax.crushmobile.domain.settings.SettingsArea.entries.forEach { a ->
-                    OutlinedButton({ onOpenCrush(a.name) }, Modifier.fillMaxWidth()) { Text(a.title) }
-                }
-            } else {
-                Muted("Open a folder on a connection to configure its Crush.")
-            }
+            SectionLabel("Crush version")
+            Muted("Pinned server version: ${ServerConnection.PINNED_CRUSH_VERSION}. Crush's own settings are under the connection's menu (Crush settings) and a folder's menu (Project settings) in the drawer.")
 
             SectionLabel("Shizuku")
             // TODO(D13): Shizuku integration (optional privileged helper for starting Termux services) is not implemented yet.

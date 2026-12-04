@@ -30,10 +30,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import android.content.Context
 import android.os.Build
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -50,8 +52,22 @@ sealed interface Screen {
     data class EditConnection(val profileId: String?) : Screen
     data object TermuxSetup : Screen
 
-    /** Settings > Crush (D41), optionally opened on one area ([area] is a `SettingsArea` name). */
-    data class CrushSettings(val area: String? = null) : Screen
+    /** Crush settings of a connection (Global) or of a folder (Project), D48; what it shows is in [AppViewModel.crushSettings]. */
+    data object CrushSettings : Screen
+
+    /** Settings of one session of the open workspace (D48). */
+    data class SessionSettings(val sessionId: String) : Screen
+}
+
+/** The Crush settings screen's target: a scope on a machine or a folder, the workspace used for the API calls, and its texts (D48). */
+sealed interface CrushSettingsUi {
+    val title: String
+    data class Loading(override val title: String) : CrushSettingsUi
+    data class Failed(override val title: String, val message: String) : CrushSettingsUi
+    data class Ready(
+        override val title: String, val caption: String, val scope: dev.ilgax.crushmobile.domain.settings.ConfigScope,
+        val connection: ServerConnection, val session: WorkspaceSession,
+    ) : CrushSettingsUi
 }
 
 enum class Tab { Chat, Terminal }
@@ -141,7 +157,7 @@ class AppViewModel @Inject constructor(
     private var chatJob: Job? = null
 
     fun navigate(s: Screen) { _screen.value = s }
-    fun back() { _screen.value = if (_screen.value is Screen.CrushSettings) Screen.Settings else Screen.Main }
+    fun back() { _screen.value = Screen.Main }
     fun selectTab(t: Tab) { _tab.value = t }
 
     // ---- connections -----------------------------------------------------
@@ -305,9 +321,10 @@ class AppViewModel @Inject constructor(
      * and swaps the current one in place, so the settings screen carries on with the new session.
      */
     fun restartCrush() {
-        val conn = selectedConnection.value ?: return
+        val ui = _crushSettings.value as? CrushSettingsUi.Ready
+        val conn = ui?.connection ?: selectedConnection.value ?: return
         if (_crushRestart.value is CrushRestart.Running) return
-        val current = _workspace.value?.path
+        val current = _workspace.value?.path?.takeIf { conn === selectedConnection.value }
         _crushRestart.value = CrushRestart.Running
         workspaceJob?.cancel(); chatJob?.cancel()
         _chat.value?.stop()
@@ -327,6 +344,16 @@ class AppViewModel @Inject constructor(
                         if (p == current) _workspace.value = WorkspaceUi.Failed(p, e.message ?: e.javaClass.simpleName)
                     }
                 }
+                if (ui != null) {
+                    try {
+                        _crushSettings.value = ui.copy(session = connections.workspace(conn, ui.session.path))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        last = e
+                        _crushSettings.value = CrushSettingsUi.Failed(ui.title, e.message ?: e.javaClass.simpleName)
+                    }
+                }
                 _crushRestart.value = last?.let { CrushRestart.Failed("Crush restarted, but a workspace did not reopen: " + (it.message ?: it.javaClass.simpleName)) }
             } catch (e: CancellationException) {
                 throw e
@@ -336,6 +363,80 @@ class AppViewModel @Inject constructor(
             }
         }
     }
+
+    private val _crushSettings = MutableStateFlow<CrushSettingsUi?>(null)
+    val crushSettings: StateFlow<CrushSettingsUi?> = _crushSettings.asStateFlow()
+    private var settingsJob: Job? = null
+
+    private fun short(name: String) = if (name.length > 28) name.take(27) + "\u2026" else name
+
+    /**
+     * "Crush settings" of a connection (D48): its global config. Needs a connected server; connects first when it
+     * is not (the drawer asks before). Any open workspace of the connection serves the API calls, else the default
+     * folder is opened quietly.
+     */
+    fun openCrushSettings(profileId: String) {
+        val profile = profiles.value.firstOrNull { it.id == profileId } ?: return
+        val title = "Crush settings \u00b7 ${short(profile.name)}"
+        _crushSettings.value = CrushSettingsUi.Loading(title)
+        _screen.value = Screen.CrushSettings
+        settingsJob?.cancel()
+        settingsJob = viewModelScope.launch {
+            try {
+                if (connections.existing(profileId)?.state?.value !is ConnectionState.Connected) {
+                    if (_selectedProfileId.value == profileId) connect(profileId) else selectProfile(profileId)
+                    _screen.value = Screen.CrushSettings
+                    withTimeout(180_000) {
+                        connections.connections.flatMapLatest { it[profileId]?.state ?: flowOf(ConnectionState.Disconnected) }
+                            .first { it is ConnectionState.Connected || it is ConnectionState.Failed }
+                    }
+                }
+                val conn = connections.existing(profileId)?.takeIf { it.state.value is ConnectionState.Connected }
+                    ?: throw IllegalStateException("${profile.name} is not connected.")
+                val ws = connections.anyWorkspace(profileId) ?: run {
+                    val folder = folderSettings.defaults.first().forProfile(profile)
+                    val info = conn.inspectFolder(folder)
+                    if (!info.exists) {
+                        if (profile.kind == ProfileKind.LocalTermux) conn.createFolder(info.absolute)
+                        else throw IllegalStateException("Open a folder on ${profile.name} first: its default folder ${info.absolute} does not exist.")
+                    }
+                    connections.workspace(conn, info.absolute)
+                }
+                _crushSettings.value = CrushSettingsUi.Ready(
+                    title, "Saved in Crush's global config on ${profile.name}; applies to every project there.",
+                    dev.ilgax.crushmobile.domain.settings.ConfigScope.Global, conn, ws,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _crushSettings.value = CrushSettingsUi.Failed(title, e.message ?: e.javaClass.simpleName)
+            }
+        }
+    }
+
+    /** "Project settings" of a folder of the selected connection (D48): that folder's own `.crush/crush.json`. */
+    fun openProjectSettings(path: String) {
+        val conn = selectedConnection.value ?: return
+        val title = "Project settings \u00b7 ${short(path.trimEnd('/').substringAfterLast('/').ifBlank { path })}"
+        _crushSettings.value = CrushSettingsUi.Loading(title)
+        _screen.value = Screen.CrushSettings
+        settingsJob?.cancel()
+        settingsJob = viewModelScope.launch {
+            try {
+                val ws = connections.workspace(conn, path)
+                _crushSettings.value = CrushSettingsUi.Ready(
+                    title, "Saved in .crush/crush.json of $path; applies only to this folder. Values from the global config are marked Global.",
+                    dev.ilgax.crushmobile.domain.settings.ConfigScope.Project, conn, ws,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _crushSettings.value = CrushSettingsUi.Failed(title, e.message ?: e.javaClass.simpleName)
+            }
+        }
+    }
+
+    fun openSessionSettings(sessionId: String) { _screen.value = Screen.SessionSettings(sessionId) }
 
     fun closeWorkspace() {
         val conn = selectedConnection.value

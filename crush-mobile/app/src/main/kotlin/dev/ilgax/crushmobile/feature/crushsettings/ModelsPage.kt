@@ -63,14 +63,18 @@ private fun parseModels(providerId: String, providerName: String, models: JsonEl
 
 /** Known providers from `GET providers` plus those (and their models) in the config. */
 @Composable
-fun rememberChoices(env: SettingsEnv): List<ModelChoice> {
+fun rememberChoices(env: SettingsEnv): List<ModelChoice> = rememberChoices(env.session, env.controller.value("providers"))
+
+/** [rememberChoices] for a workspace and its merged `providers` config (the per-session model picker has no settings env). */
+@Composable
+fun rememberChoices(session: dev.ilgax.crushmobile.domain.workspace.WorkspaceSession, providers: JsonElement?): List<ModelChoice> {
     var known by remember { mutableStateOf<List<ModelChoice>>(emptyList()) }
     LaunchedEffect(Unit) {
-        known = runCatching { env.session.withApi { a, id -> a.getProviders(id) } }.getOrNull().let { arr ->
+        known = runCatching { session.withApi { a, id -> a.getProviders(id) } }.getOrNull().let { arr ->
             (arr as? JsonArray).orEmpty().flatMap { p -> parseModels(p.str("id"), p.str("name"), (p as? JsonObject)?.get("models")) }
         }
     }
-    val cfg = (env.controller.value("providers") as? JsonObject).orEmpty()
+    val cfg = (providers as? JsonObject).orEmpty()
     val fromCfg = cfg.flatMap { (id, p) -> parseModels(id, p.str("name").ifBlank { id }, (p as? JsonObject)?.get("models")) }
     return (known + fromCfg).distinctBy { it.provider to it.id }
 }
@@ -153,7 +157,7 @@ private fun ModelCard(type: String, title: String, choices: List<ModelChoice>, e
 }
 
 @Composable
-private fun ModelPickerDialog(choices: List<ModelChoice>, onDismiss: () -> Unit, onPick: (ModelChoice) -> Unit) {
+fun ModelPickerDialog(choices: List<ModelChoice>, onDismiss: () -> Unit, onPick: (ModelChoice) -> Unit) {
     var q by remember { mutableStateOf("") }
     val shown = choices.filter { q.isBlank() || it.name.contains(q, true) || it.id.contains(q, true) || it.providerName.contains(q, true) }
     AlertDialog(

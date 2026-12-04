@@ -56,6 +56,10 @@ class Connections @Inject constructor(
         return paths
     }
 
+    /** Any workspace already open on [profileId] (settings screens need some workspace for the API calls). */
+    fun anyWorkspace(profileId: String): WorkspaceSession? =
+        synchronized(workspaces) { workspaces.entries.firstOrNull { it.key.first == profileId }?.value }
+
     suspend fun closeWorkspace(profileId: String, path: String) {
         synchronized(workspaces) { workspaces.remove(profileId to path) }?.close()
     }
