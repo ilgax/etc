@@ -22,7 +22,12 @@ public enum class Control {
     Auto, Secret, Multiline, Path, Theme, ModelPicker, ProviderPicker,
     /** Written by a sign-in flow, never typed: shown read-only with its own actions. */
     Managed,
+    /** A boolean setting stored negated (`disable_*`), shown as its positive: on means the stored value is false. */
+    Inverted,
 }
+
+/** D42: what a screen shows up front ([Primary]) and what waits behind its "Show more" button ([More]). */
+public enum class Tier { Primary, More }
 
 /** One schema path ([path] uses `*` for a map key and `[]` for an array element) and how the screen presents it. */
 public data class Setting(
@@ -30,7 +35,10 @@ public data class Setting(
     val label: String,
     val control: Control = Control.Auto,
     val restart: Restart = Restart.Agent,
+    val tier: Tier = Tier.More,
 ) {
+    public fun primary(): Setting = copy(tier = Tier.Primary)
+
     public val schema: SchemaField get() = requireNotNull(ConfigSchema.field(path)) { "not in the config schema: $path" }
 }
 
@@ -71,9 +79,9 @@ public object SettingsCatalog {
         entity = "model type (large or small)",
         groups = listOf(
             SettingsGroup("Model", listOf(
-                s("models.*.provider", "Provider", Control.ProviderPicker),
-                s("models.*.model", "Model", Control.ModelPicker),
-                s("models.*.reasoning_effort", "Reasoning effort"),
+                s("models.*.provider", "Provider", Control.ProviderPicker).primary(),
+                s("models.*.model", "Model", Control.ModelPicker).primary(),
+                s("models.*.reasoning_effort", "Reasoning effort").primary(),
                 s("models.*.think", "Think"),
             )),
             SettingsGroup("Sampling and limits", listOf(
@@ -107,7 +115,7 @@ public object SettingsCatalog {
                 s("providers.*.name", "Name"),
                 s("providers.*.type", "API type"),
                 s("providers.*.base_url", "Base URL"),
-                s("providers.*.api_key", "API key", Control.Secret),
+                s("providers.*.api_key", "API key", Control.Secret).primary(),
                 s("providers.*.disable", "Disabled"),
                 s("providers.*.discover_models", "Discover models"),
                 s("providers.*.flat_rate", "Flat-rate plan"),
@@ -239,12 +247,12 @@ public object SettingsCatalog {
     public val permissions: SettingsScreenSpec = SettingsScreenSpec(
         "permissions", SettingsArea.Permissions, "Permissions", "What Crush may run without asking.",
         groups = listOf(
-            SettingsGroup("Mode", listOf(s("options.default_mode", "Default permission mode"))),
+            SettingsGroup("Mode", listOf(s("options.default_mode", "Default permission mode").primary())),
             SettingsGroup("Tools and commands", listOf(
-                s("permissions.allowed_tools", "Allowed tools"),
-                s("permissions.allowed_commands", "Allowed commands"),
+                s("permissions.allowed_tools", "Allowed tools").primary(),
+                s("permissions.allowed_commands", "Allowed commands").primary(),
                 s("permissions.safe_commands", "Safe commands"),
-                s("permissions.blocked_commands", "Blocked commands"),
+                s("permissions.blocked_commands", "Blocked commands").primary(),
             )),
         ),
     )
@@ -319,7 +327,7 @@ public object SettingsCatalog {
             SettingsGroup("Agent", listOf(
                 s("options.request_timeout", "Request timeout (seconds)"),
                 s("options.max_background_jobs", "Max background jobs"),
-                s("options.disable_auto_summarize", "Do not auto-summarize"),
+                s("options.disable_auto_summarize", "Auto-summarize", Control.Inverted).primary(),
                 s("options.disable_subagents", "Disable sub-agents"),
                 s("options.initialize_as", "Initialize project as"),
                 s("options.coreutils", "Core utilities"),
@@ -327,17 +335,17 @@ public object SettingsCatalog {
                 s("options.cache_warming_interval", "Cache warming interval (seconds)"),
             )),
             SettingsGroup("Context", listOf(
-                s("options.context_paths", "Project context files", Control.Path),
-                s("options.global_context_paths", "Global context files", Control.Path),
+                s("options.context_paths", "Project context files", Control.Path).primary(),
+                s("options.global_context_paths", "Global context files", Control.Path).primary(),
                 s("options.prompts", "Replacement prompts (name to file)"),
             )),
             SettingsGroup("Attribution", listOf(
-                s("options.attribution.trailer_style", "Commit trailer"),
-                s("options.attribution.co_authored_by", "Co-authored-by (deprecated)"),
-                s("options.attribution.generated_with", "Add 'Generated with Crush'"),
+                s("options.attribution.trailer_style", "Commit trailer").primary(),
+                s("options.attribution.co_authored_by", "Co-authored-by (deprecated)").primary(),
+                s("options.attribution.generated_with", "Add 'Generated with Crush'").primary(),
             )),
             SettingsGroup("Notifications and prompts", listOf(
-                s("options.notifications", "Notifications", restart = Restart.Crush),
+                s("options.notifications", "Notifications", restart = Restart.Crush).primary(),
                 s("options.progress", "Progress updates", restart = Restart.Crush),
                 boot("options.pinentry_integrated", "Integrated pinentry"),
                 boot("options.pinentry_cache_timeout", "Pinentry cache timeout (seconds)"),
@@ -367,7 +375,7 @@ public object SettingsCatalog {
         "tui", SettingsArea.Options, "Terminal UI", "How Crush looks in the terminal. The app shows the theme in its own colours.",
         groups = listOf(
             SettingsGroup("Appearance", listOf(
-                tui("options.tui.active_theme", "Theme", Control.Theme),
+                tui("options.tui.active_theme", "Theme", Control.Theme).primary(),
                 tui("options.tui.compact_mode", "Compact mode"),
                 tui("options.tui.diff_mode", "Diff layout"),
                 tui("options.tui.transparent", "Transparent background"),
@@ -461,6 +469,9 @@ public object SettingsCatalog {
             )),
         ),
     )
+
+    /** The settings each screen shows up front (D42); every other path sits behind its "Show more". */
+    public fun primary(screen: SettingsScreenSpec): List<Setting> = screen.settings.filter { it.tier == Tier.Primary }
 
     /** `$schema` is the editor hint Crush writes at the top of its config file; it is not a setting. */
     public val implicit: Map<String, String> = mapOf("\$schema" to "Editor hint written into the config file by Crush")
