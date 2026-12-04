@@ -49,6 +49,9 @@ sealed interface Screen {
     data object Settings : Screen
     data class EditConnection(val profileId: String?) : Screen
     data object TermuxSetup : Screen
+
+    /** Settings > Crush (D41), optionally opened on one area ([area] is a `SettingsArea` name). */
+    data class CrushSettings(val area: String? = null) : Screen
 }
 
 enum class Tab { Chat, Terminal }
@@ -138,7 +141,7 @@ class AppViewModel @Inject constructor(
     private var chatJob: Job? = null
 
     fun navigate(s: Screen) { _screen.value = s }
-    fun back() { _screen.value = Screen.Main }
+    fun back() { _screen.value = if (_screen.value is Screen.CrushSettings) Screen.Settings else Screen.Main }
     fun selectTab(t: Tab) { _tab.value = t }
 
     // ---- connections -----------------------------------------------------

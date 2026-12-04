@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ilgax.crushmobile.feature.connections.ConnectionEditScreen
+import dev.ilgax.crushmobile.feature.crushsettings.CrushSettingsHost
 import dev.ilgax.crushmobile.feature.prompts.PromptDialogs
 import dev.ilgax.crushmobile.feature.settings.SettingsScreen
 import dev.ilgax.crushmobile.feature.termux.TermuxSetupScreen
@@ -28,11 +29,16 @@ fun AppRoot(vm: AppViewModel = hiltViewModel()) {
                     Screen.Main -> MainScreen(vm)
                     Screen.Settings -> {
                         BackHandler(onBack = vm::back)
-                        SettingsScreen(onBack = vm::back)
+                        val ws = (vm.workspace.collectAsStateWithLifecycle().value as? WorkspaceUi.Open)?.session
+                        SettingsScreen(onBack = vm::back, crushOpen = ws != null, onOpenCrush = { vm.navigate(Screen.CrushSettings(it)) })
                     }
                     is Screen.EditConnection -> {
                         BackHandler(onBack = vm::back)
                         ConnectionEditScreen(profileId = s.profileId, onBack = vm::back, onSaved = { id -> vm.selectProfile(id) }, onDeleted = vm::deleteProfile)
+                    }
+                    is Screen.CrushSettings -> {
+                        val ws = (vm.workspace.collectAsStateWithLifecycle().value as? WorkspaceUi.Open)?.session
+                        if (ws == null) vm.back() else CrushSettingsHost(ws, s.area, onBack = vm::back)
                     }
                     Screen.TermuxSetup -> {
                         BackHandler(onBack = vm::back)
