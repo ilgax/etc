@@ -1,0 +1,549 @@
+From 404889ad38826eded3fe39d2dbd3a7fde258e7e1 Mon Sep 17 00:00:00 2001
+From: Ilgax <ilgax@ilgax.dev>
+Date: Fri, 4 Dec 2026 14:54:20 +0000
+Subject: [PATCH 1/2] fix(server): return 404 for unknown sessions
+
+The session service passed sql.ErrNoRows through, so asking for a session that does not exist answered 500. It now returns session.ErrNotFound, which the server maps to 404 with the message "session not found".
+
+The client tells that 404 apart from a missing workspace, which must still trigger recovery.
+---
+ internal/client/errors.go                   |  21 ++-
+ internal/client/errors_test.go              |  16 ++
+ internal/client/proto.go                    |   8 +-
+ internal/server/proto.go                    |   9 +-
+ internal/server/session_notfound_test.go    | 168 ++++++++++++++++++++
+ internal/session/session.go                 |  33 +++-
+ internal/session/session_test.go            |  52 ++++++
+ internal/workspace/client_workspace_test.go |  62 ++++++++
+ 8 files changed, 358 insertions(+), 11 deletions(-)
+ create mode 100644 internal/server/session_notfound_test.go
+
+diff --git a/internal/client/errors.go b/internal/client/errors.go
+index 14cfde91..fcb995cb 100644
+--- a/internal/client/errors.go
++++ b/internal/client/errors.go
+@@ -5,6 +5,8 @@ import (
+ 	"fmt"
+ 	"net/http"
+ 	"slices"
++
++	"github.com/charmbracelet/crush/internal/session"
+ )
+ 
+ // Typed outcomes callers need to distinguish from ordinary transport
+@@ -14,9 +16,18 @@ var (
+ 	// workspace-scoped call this means the server no longer knows the
+ 	// workspace — it was torn down, or the server was replaced under the
+ 	// client — so the right response is to re-register rather than retry
+-	// the same ID, which can never start succeeding again.
++	// the same ID, which can never start succeeding again. A 404 that
++	// names a missing session is [ErrSessionNotFound] instead and never
++	// matches this.
+ 	ErrNotFound = errors.New("not found")
+ 
++	// ErrSessionNotFound reports that the server answered 404 because it
++	// has no session with the requested ID (it may have been deleted from
++	// another window). The workspace is fine, so this is deliberately not
++	// an [ErrNotFound]: re-registering the workspace cannot bring the
++	// session back.
++	ErrSessionNotFound = errors.New("session not found")
++
+ 	// ErrServerBusy reports that the server declined to shut down
+ 	// because it is still hosting workspaces or is midway through
+ 	// creating one. A client asking a version-mismatched server to stand
+@@ -49,13 +60,19 @@ func checkStatus(rsp *http.Response, ok ...int) error {
+ 		return nil
+ 	}
+ 	var err error
+-	if msg := decodeErrorMessage(rsp.Body); msg != "" {
++	msg := decodeErrorMessage(rsp.Body)
++	if msg != "" {
+ 		err = fmt.Errorf("status code %d: %s", rsp.StatusCode, msg)
+ 	} else {
+ 		err = fmt.Errorf("status code %d", rsp.StatusCode)
+ 	}
+ 	switch rsp.StatusCode {
+ 	case http.StatusNotFound:
++		// Both the workspace and the session are answered with a 404;
++		// the message is what tells them apart.
++		if msg == session.ErrNotFound.Error() {
++			return fmt.Errorf("%w: %w", ErrSessionNotFound, err)
++		}
+ 		return fmt.Errorf("%w: %w", ErrNotFound, err)
+ 	case http.StatusServiceUnavailable:
+ 		return fmt.Errorf("%w: %w", ErrServerShuttingDown, err)
+diff --git a/internal/client/errors_test.go b/internal/client/errors_test.go
+index 675ec8af..a3b03685 100644
+--- a/internal/client/errors_test.go
++++ b/internal/client/errors_test.go
+@@ -90,3 +90,19 @@ func TestCheckStatus_TypesActionableStatuses(t *testing.T) {
+ 		})
+ 	}
+ }
++
++// TestCheckStatus_SessionNotFoundIsNotWorkspaceLoss pins that a 404 naming a
++// missing session is not an ErrNotFound. Callers treat ErrNotFound as "the
++// server forgot my workspace" and re-register, which cannot bring a deleted
++// session back.
++func TestCheckStatus_SessionNotFoundIsNotWorkspaceLoss(t *testing.T) {
++	t.Parallel()
++
++	err := checkStatus(&http.Response{
++		StatusCode: http.StatusNotFound,
++		Body:       io.NopCloser(strings.NewReader(`{"message":"session not found"}`)),
++	})
++	require.ErrorIs(t, err, ErrSessionNotFound)
++	require.NotErrorIs(t, err, ErrNotFound)
++	require.Contains(t, err.Error(), "status code 404")
++}
+diff --git a/internal/client/proto.go b/internal/client/proto.go
+index 55c5552a..9e724fa1 100644
+--- a/internal/client/proto.go
++++ b/internal/client/proto.go
+@@ -667,8 +667,8 @@ func (c *Client) GetAgentSessionInfo(ctx context.Context, id string, sessionID s
+ 		return nil, fmt.Errorf("failed to get session agent info: %w", err)
+ 	}
+ 	defer rsp.Body.Close()
+-	if rsp.StatusCode != http.StatusOK {
+-		return nil, fmt.Errorf("failed to get session agent info: status code %d", rsp.StatusCode)
++	if err := checkStatus(rsp); err != nil {
++		return nil, fmt.Errorf("failed to get session agent info: %w", err)
+ 	}
+ 	var info proto.AgentSession
+ 	if err := json.NewDecoder(rsp.Body).Decode(&info); err != nil {
+@@ -728,8 +728,8 @@ func (c *Client) GetSession(ctx context.Context, id string, sessionID string) (*
+ 		return nil, fmt.Errorf("failed to get session: %w", err)
+ 	}
+ 	defer rsp.Body.Close()
+-	if rsp.StatusCode != http.StatusOK {
+-		return nil, fmt.Errorf("failed to get session: status code %d", rsp.StatusCode)
++	if err := checkStatus(rsp); err != nil {
++		return nil, fmt.Errorf("failed to get session: %w", err)
+ 	}
+ 	var sess proto.Session
+ 	if err := json.NewDecoder(rsp.Body).Decode(&sess); err != nil {
+diff --git a/internal/server/proto.go b/internal/server/proto.go
+index e8884c76..545ceb1e 100644
+--- a/internal/server/proto.go
++++ b/internal/server/proto.go
+@@ -961,11 +961,18 @@ func (c *controllerV1) handlePostWorkspacePermissionsMode(w http.ResponseWriter,
+ // to the default 500 like any other unexpected error.
+ func (c *controllerV1) handleError(w http.ResponseWriter, r *http.Request, err error) {
+ 	status := http.StatusInternalServerError
++	message := err.Error()
+ 	switch {
+ 	case errors.Is(err, backend.ErrWorkspaceNotFound):
+ 		status = http.StatusNotFound
+ 	case errors.Is(err, backend.ErrLSPClientNotFound):
+ 		status = http.StatusNotFound
++	case errors.Is(err, session.ErrNotFound):
++		// Also a 404, so clients must tell it from a missing workspace
++		// by the message; see client.ErrSessionNotFound. The message is
++		// fixed so that wrapping on the way up cannot change it.
++		status = http.StatusNotFound
++		message = session.ErrNotFound.Error()
+ 	case errors.Is(err, backend.ErrAgentNotInitialized):
+ 		status = http.StatusBadRequest
+ 	case errors.Is(err, backend.ErrAgentBusy):
+@@ -1002,7 +1009,7 @@ func (c *controllerV1) handleError(w http.ResponseWriter, r *http.Request, err e
+ 		status = http.StatusServiceUnavailable
+ 	}
+ 	c.server.logError(r, err.Error())
+-	jsonError(w, status, err.Error())
++	jsonError(w, status, message)
+ }
+ 
+ func jsonEncode(w http.ResponseWriter, v any) {
+diff --git a/internal/server/session_notfound_test.go b/internal/server/session_notfound_test.go
+new file mode 100644
+index 00000000..dc47d481
+--- /dev/null
++++ b/internal/server/session_notfound_test.go
+@@ -0,0 +1,168 @@
++package server
++
++import (
++	"bytes"
++	"context"
++	"encoding/json"
++	"fmt"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"testing"
++
++	"github.com/charmbracelet/crush/internal/app"
++	"github.com/charmbracelet/crush/internal/backend"
++	"github.com/charmbracelet/crush/internal/db"
++	"github.com/charmbracelet/crush/internal/filetracker"
++	"github.com/charmbracelet/crush/internal/history"
++	"github.com/charmbracelet/crush/internal/message"
++	"github.com/charmbracelet/crush/internal/proto"
++	"github.com/charmbracelet/crush/internal/session"
++	"github.com/google/uuid"
++	"github.com/stretchr/testify/require"
++)
++
++// summarizingCoordinator fails Summarize the way the agent does when the
++// session is gone: by wrapping the session service's error.
++type summarizingCoordinator struct {
++	stubCoordinator
++	sessions session.Service
++}
++
++func (s *summarizingCoordinator) Summarize(ctx context.Context, sessionID string) error {
++	if _, err := s.sessions.Get(ctx, sessionID); err != nil {
++		return fmt.Errorf("failed to get session: %w", err)
++	}
++	return nil
++}
++
++// newSessionRoutesHandler serves the real routes over a workspace backed by
++// a real database, so unknown session IDs fail the way they do in
++// production.
++func newSessionRoutesHandler(t *testing.T) (http.Handler, string, session.Session) {
++	t.Helper()
++
++	dataDir := t.TempDir()
++	conn, err := db.Connect(t.Context(), dataDir)
++	require.NoError(t, err)
++	t.Cleanup(func() {
++		require.NoError(t, db.Release(dataDir))
++	})
++	q := db.New(conn)
++
++	a := app.NewForTest(t.Context())
++	t.Cleanup(a.ShutdownForTest)
++	a.Sessions = session.NewService(q, conn)
++	a.Messages = message.NewService(q)
++	a.History = history.NewService(q, conn)
++	a.FileTracker = filetracker.NewService(q, dataDir)
++	a.AgentCoordinator = &summarizingCoordinator{sessions: a.Sessions}
++
++	existing, err := a.Sessions.Create(t.Context(), "existing")
++	require.NoError(t, err)
++
++	b := backend.New(context.Background(), nil, nil)
++	ws := &backend.Workspace{ID: uuid.New().String(), Path: t.TempDir(), App: a}
++	backend.InsertWorkspaceForTest(b, ws)
++
++	c := &controllerV1{backend: b, server: &Server{backend: b}}
++	mux := http.NewServeMux()
++	for _, e := range c.endpoints() {
++		mux.HandleFunc(e.Method()+" "+e.Path(), e.Handler())
++	}
++	return mux, ws.ID, existing
++}
++
++// TestUnknownSessionRoutes pins what every route that takes a session ID
++// answers for an ID that does not exist: a 404 "session not found" where the
++// route has to read or change the session, and the empty answer it has
++// always given where there is nothing to read.
++func TestUnknownSessionRoutes(t *testing.T) {
++	t.Parallel()
++
++	h, wsID, existing := newSessionRoutesHandler(t)
++	const missing = "no-such-session"
++
++	putBody := func(id string) any { return proto.Session{ID: id, Title: "x"} }
++	shellBody := proto.ShellCommandRequest{Command: "true"}
++
++	tests := []struct {
++		name   string
++		method string
++		path   string
++		body   any
++		// want404 routes must say "session not found". The others keep
++		// answering as they did, with wantStatus.
++		want404    bool
++		wantStatus int
++	}{
++		{name: "get session", method: http.MethodGet, path: "/sessions/%s", want404: true},
++		{name: "put session", method: http.MethodPut, path: "/sessions/%s", body: putBody(missing), want404: true},
++		{name: "delete session", method: http.MethodDelete, path: "/sessions/%s", want404: true},
++		{name: "get agent session", method: http.MethodGet, path: "/agent/sessions/%s", want404: true},
++		{name: "summarize", method: http.MethodPost, path: "/agent/sessions/%s/summarize", want404: true},
++
++		{name: "history", method: http.MethodGet, path: "/sessions/%s/history", wantStatus: http.StatusOK},
++		{name: "messages", method: http.MethodGet, path: "/sessions/%s/messages", wantStatus: http.StatusOK},
++		{name: "user messages", method: http.MethodGet, path: "/sessions/%s/messages/user", wantStatus: http.StatusOK},
++		{name: "filetracker files", method: http.MethodGet, path: "/sessions/%s/filetracker/files", wantStatus: http.StatusOK},
++		{name: "auto-approve", method: http.MethodPost, path: "/sessions/%s/auto-approve", wantStatus: http.StatusOK},
++		{name: "agent cancel", method: http.MethodPost, path: "/agent/sessions/%s/cancel", wantStatus: http.StatusOK},
++		{name: "agent model", method: http.MethodPost, path: "/agent/sessions/%s/model", body: proto.AgentSetSessionModelRequest{}, wantStatus: http.StatusOK},
++		{name: "queued prompts", method: http.MethodGet, path: "/agent/sessions/%s/prompts/queued", wantStatus: http.StatusOK},
++		{name: "prompts list", method: http.MethodGet, path: "/agent/sessions/%s/prompts/list", wantStatus: http.StatusOK},
++		{name: "prompts clear", method: http.MethodPost, path: "/agent/sessions/%s/prompts/clear", wantStatus: http.StatusOK},
++		{name: "notes", method: http.MethodPost, path: "/agent/sessions/%s/notes", body: proto.SessionNote{Text: "n"}, wantStatus: http.StatusOK},
++		{name: "running jobs", method: http.MethodGet, path: "/agent/sessions/%s/jobs/running", wantStatus: http.StatusOK},
++		{name: "shell", method: http.MethodPost, path: "/agent/sessions/%s/shell", body: shellBody, wantStatus: http.StatusOK},
++	}
++
++	do := func(t *testing.T, method, path string, body any) *httptest.ResponseRecorder {
++		t.Helper()
++		var rdr io.Reader
++		if body != nil {
++			raw, err := json.Marshal(body)
++			require.NoError(t, err)
++			rdr = bytes.NewReader(raw)
++		}
++		req := httptest.NewRequestWithContext(t.Context(), method, "/v1/workspaces/"+wsID+path, rdr)
++		rec := httptest.NewRecorder()
++		h.ServeHTTP(rec, req)
++		return rec
++	}
++
++	for _, tc := range tests {
++		t.Run(tc.name, func(t *testing.T) {
++			t.Parallel()
++
++			rec := do(t, tc.method, fmt.Sprintf(tc.path, missing), tc.body)
++			if !tc.want404 {
++				require.Equal(t, tc.wantStatus, rec.Code, rec.Body.String())
++				return
++			}
++			require.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
++			var got proto.Error
++			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
++			require.Equal(t, "session not found", got.Message)
++		})
++	}
++
++	// The same routes still serve a session that exists.
++	t.Run("existing session", func(t *testing.T) {
++		t.Parallel()
++		for _, tc := range tests {
++			if !tc.want404 {
++				continue
++			}
++			var body any
++			if tc.method == http.MethodPut {
++				body = putBody(existing.ID)
++			}
++			if tc.method == http.MethodDelete {
++				continue
++			}
++			rec := do(t, tc.method, fmt.Sprintf(tc.path, existing.ID), body)
++			require.Equal(t, http.StatusOK, rec.Code, "%s: %s", tc.name, rec.Body.String())
++		}
++	})
++}
+diff --git a/internal/session/session.go b/internal/session/session.go
+index 85b2eca4..41796814 100644
+--- a/internal/session/session.go
++++ b/internal/session/session.go
+@@ -4,6 +4,7 @@ import (
+ 	"context"
+ 	"database/sql"
+ 	"encoding/json"
++	"errors"
+ 	"fmt"
+ 	"log/slog"
+ 	"slices"
+@@ -17,6 +18,30 @@ import (
+ 	"github.com/zeebo/xxh3"
+ )
+ 
++// ErrNotFound reports that no session has the requested ID. Errors from
++// the service that wrap it also wrap the underlying [sql.ErrNoRows], so
++// callers that predate the sentinel keep working.
++var ErrNotFound = errors.New("session not found")
++
++// notFoundError is what the service returns for a missing session. It reads
++// as [ErrNotFound] and unwraps to the database error behind it.
++type notFoundError struct{ err error }
++
++func (e *notFoundError) Error() string { return ErrNotFound.Error() }
++
++func (e *notFoundError) Unwrap() error { return e.err }
++
++func (e *notFoundError) Is(target error) bool { return target == ErrNotFound }
++
++// wrapNotFound turns a missing-row error into [ErrNotFound]. Any other
++// error, and nil, pass through untouched.
++func wrapNotFound(err error) error {
++	if errors.Is(err, sql.ErrNoRows) {
++		return &notFoundError{err: err}
++	}
++	return err
++}
++
+ type TodoStatus string
+ 
+ const (
+@@ -155,7 +180,7 @@ func (s *service) Delete(ctx context.Context, id string) error {
+ 
+ 	dbSession, err := qtx.GetSessionByID(ctx, id)
+ 	if err != nil {
+-		return err
++		return wrapNotFound(err)
+ 	}
+ 
+ 	// Sub-agent sessions point at their parent without a foreign key, so
+@@ -203,7 +228,7 @@ func (s *service) Delete(ctx context.Context, id string) error {
+ func (s *service) Get(ctx context.Context, id string) (Session, error) {
+ 	dbSession, err := s.q.GetSessionByID(ctx, id)
+ 	if err != nil {
+-		return Session{}, err
++		return Session{}, wrapNotFound(err)
+ 	}
+ 	session := s.fromDBItem(dbSession)
+ 	s.applyEstimatedUsageState(&session)
+@@ -242,7 +267,7 @@ func (s *service) Save(ctx context.Context, session Session) (Session, error) {
+ 		},
+ 	})
+ 	if err != nil {
+-		return Session{}, err
++		return Session{}, wrapNotFound(err)
+ 	}
+ 	estimatedUsage := session.EstimatedUsage
+ 	s.setEstimatedUsageState(session.ID, estimatedUsage)
+@@ -261,7 +286,7 @@ func (s *service) SetChannel(ctx context.Context, sessionID, channel string) (Se
+ 		},
+ 	})
+ 	if err != nil {
+-		return Session{}, err
++		return Session{}, wrapNotFound(err)
+ 	}
+ 	session := s.fromDBItem(dbSession)
+ 	s.applyEstimatedUsageState(&session)
+diff --git a/internal/session/session_test.go b/internal/session/session_test.go
+index 26cc29f6..eda735da 100644
+--- a/internal/session/session_test.go
++++ b/internal/session/session_test.go
+@@ -1,6 +1,8 @@
+ package session
+ 
+ import (
++	"database/sql"
++	"errors"
+ 	"testing"
+ 
+ 	"github.com/charmbracelet/crush/internal/db"
+@@ -221,3 +223,53 @@ func TestSaveDoesNotClobberChannelBinding(t *testing.T) {
+ 	require.NoError(t, err)
+ 	require.Equal(t, "signal", fetched.Channel)
+ }
++
++// TestMissingSessionIsErrNotFound verifies that every service call that
++// looks a session up by ID reports a missing one as ErrNotFound, with the
++// plain "session not found" message and the database error still in the
++// chain for callers that match sql.ErrNoRows.
++func TestMissingSessionIsErrNotFound(t *testing.T) {
++	t.Parallel()
++	dataDir := t.TempDir()
++	t.Cleanup(func() {
++		require.NoError(t, db.Release(dataDir))
++	})
++
++	conn, err := db.Connect(t.Context(), dataDir)
++	require.NoError(t, err)
++	sessions := NewService(db.New(conn), conn)
++
++	calls := map[string]func() error{
++		"Get": func() error {
++			_, err := sessions.Get(t.Context(), "missing")
++			return err
++		},
++		"Save": func() error {
++			_, err := sessions.Save(t.Context(), Session{ID: "missing"})
++			return err
++		},
++		"SetChannel": func() error {
++			_, err := sessions.SetChannel(t.Context(), "missing", "ch")
++			return err
++		},
++		"Delete": func() error {
++			return sessions.Delete(t.Context(), "missing")
++		},
++	}
++	for name, call := range calls {
++		t.Run(name, func(t *testing.T) {
++			t.Parallel()
++			err := call()
++			require.ErrorIs(t, err, ErrNotFound)
++			require.ErrorIs(t, err, sql.ErrNoRows)
++			require.EqualError(t, err, "session not found")
++		})
++	}
++
++	t.Run("other errors pass through", func(t *testing.T) {
++		t.Parallel()
++		boom := errors.New("boom")
++		require.Equal(t, boom, wrapNotFound(boom))
++		require.NoError(t, wrapNotFound(nil))
++	})
++}
+diff --git a/internal/workspace/client_workspace_test.go b/internal/workspace/client_workspace_test.go
+index 6ecd5f3a..5aa9c2dc 100644
+--- a/internal/workspace/client_workspace_test.go
++++ b/internal/workspace/client_workspace_test.go
+@@ -1728,3 +1728,65 @@ func TestClientWorkspace_GitBranchServerError(t *testing.T) {
+ 	_, err = ws.GitBranch(t.Context())
+ 	require.Error(t, err)
+ }
++
++// TestClientWorkspace_SessionNotFoundIsNotWorkspaceGone pins that a 404 for
++// a missing session leaves the workspace alone: the client must not
++// re-register it, which is what a 404 for the workspace itself triggers, and
++// callers must be able to tell the two apart.
++func TestClientWorkspace_SessionNotFoundIsNotWorkspaceGone(t *testing.T) {
++	t.Cleanup(SetSSEBackoffForTest(time.Millisecond, 5*time.Millisecond))
++
++	srv := &recoveryServer{liveID: "ws-1", nextID: "ws-2"}
++	inner := srv.handler(t)
++	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		if strings.Contains(r.URL.Path, "/sessions/") && !strings.HasSuffix(r.URL.Path, "/current-session") {
++			w.Header().Set("Content-Type", "application/json")
++			w.WriteHeader(http.StatusNotFound)
++			_ = json.NewEncoder(w).Encode(proto.Error{Message: "session not found"})
++			return
++		}
++		inner.ServeHTTP(w, r)
++	})
++	hs := httptest.NewServer(handler)
++	t.Cleanup(hs.Close)
++	u, err := url.Parse(hs.URL)
++	require.NoError(t, err)
++	c, err := client.NewClient(t.TempDir(), "tcp", u.Host)
++	require.NoError(t, err)
++
++	ws := NewClientWorkspace(c, proto.Workspace{ID: "ws-1", Path: "/tmp/recover"})
++	done := make(chan struct{})
++	go func() {
++		ws.runSubscription((&connectionRecorder{}).send)
++		close(done)
++	}()
++
++	// Wait for the stream to attach so recovery would already be possible.
++	require.Eventually(t, func() bool {
++		var streams int
++		srv.snapshot(func(s *recoveryServer) { streams = s.streams })
++		return streams > 0
++	}, 3*time.Second, 5*time.Millisecond)
++
++	_, err = ws.GetSession(t.Context(), "gone")
++	require.ErrorIs(t, err, client.ErrSessionNotFound)
++	require.NotErrorIs(t, err, client.ErrNotFound)
++
++	busy, model := ws.AgentSessionStatus("gone")
++	require.False(t, busy)
++	require.Equal(t, AgentModel{}, model)
++
++	// Give a wrongly triggered recovery time to show itself.
++	time.Sleep(50 * time.Millisecond)
++	var creates int
++	srv.snapshot(func(s *recoveryServer) { creates = s.creates })
++	require.Zero(t, creates, "a session 404 must not re-register the workspace")
++	require.Equal(t, "ws-1", ws.workspaceID())
++
++	ws.Shutdown()
++	select {
++	case <-done:
++	case <-time.After(3 * time.Second):
++		t.Fatal("runSubscription did not return after Shutdown")
++	}
++}
+-- 
+2.43.0
+
