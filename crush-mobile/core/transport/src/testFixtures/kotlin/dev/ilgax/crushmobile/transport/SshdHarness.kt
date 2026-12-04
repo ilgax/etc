@@ -9,9 +9,14 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 
+/** Which password-style methods the harness's sshd offers (besides public key). */
+enum class PasswordMode { None, PasswordOnly, KeyboardInteractiveOnly, Both }
+
 /**
- * Starts a throw-away OpenSSH server on 127.0.0.1 with key-only auth and a
- * freshly generated client key. Skips the calling test (via JUnit assumptions)
+ * Starts a throw-away OpenSSH server on 127.0.0.1 with key-only auth (or, with a
+ * [PasswordMode], also password / keyboard-interactive for the local user [PASSWORD_USER],
+ * created with `useradd` when missing and left in place; needs root, else the test skips)
+ * and a freshly generated client key. Skips the calling test (via JUnit assumptions)
  * when sshd / ssh-keygen are not available.
  */
 class SshdHarness private constructor(private val dir: Path, val port: Int, private var process: Process) : Closeable {
@@ -23,12 +28,19 @@ class SshdHarness private constructor(private val dir: Path, val port: Int, priv
     val knownHostsLine: String
         get() = "[127.0.0.1]:$port " + hostPublicKey.split(" ").take(2).joinToString(" ")
 
-    fun config(remoteSocketPath: String = "/nonexistent") = SshConfig(
+    fun config(remoteSocketPath: String = "/nonexistent", user: String = this.user) = SshConfig(
         host = "127.0.0.1", port = port, user = user, remoteSocketPath = remoteSocketPath,
         connectTimeoutMs = 10_000, keepAliveIntervalMs = 2_000, keepAliveMaxMissed = 2,
     )
 
     fun identity(): SshIdentity = FileKeyIdentity(clientKey)
+
+    /** A valid private key that sshd does not know. */
+    fun unauthorizedIdentity(): SshIdentity {
+        val f = dir.resolve("other_ed25519")
+        if (!Files.exists(f)) run(dir, "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", f.toString())
+        return FileKeyIdentity(f)
+    }
 
     /** Stops sshd, generates a new host key and starts sshd again on the same port. */
     fun restartWithNewHostKey() {
@@ -53,17 +65,30 @@ class SshdHarness private constructor(private val dir: Path, val port: Int, priv
     companion object {
         const val SSHD = "/usr/sbin/sshd"
 
-        fun startOrSkip(): SshdHarness {
+        const val PASSWORD_USER = "crushtest"
+        const val PASSWORD = "s3cret-Pa55"
+
+        fun startOrSkip(passwords: PasswordMode = PasswordMode.None): SshdHarness {
             Assumptions.assumeTrue(Files.isExecutable(Path.of(SSHD)), "sshd not installed")
             // sshd refuses to start without its privilege-separation directory.
             val privsep = Path.of("/run/sshd")
             if (!Files.isDirectory(privsep)) try { Files.createDirectories(privsep) } catch (_: Exception) { }
             Assumptions.assumeTrue(Files.isDirectory(privsep), "/run/sshd missing and not creatable")
 
+            if (passwords != PasswordMode.None) ensurePasswordUser()
             val dir = Files.createTempDirectory("sshd-test")
             run(dir, "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", dir.resolve("host_ed25519").toString())
             run(dir, "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", dir.resolve("client_ed25519").toString())
             Files.copy(dir.resolve("client_ed25519.pub"), dir.resolve("authorized_keys"))
+            if (passwords != PasswordMode.None) {
+                // sshd reads authorized_keys as the (unprivileged) login user.
+                run(dir, "chmod", "755", dir.toString())
+                run(dir, "chmod", "644", dir.resolve("authorized_keys").toString())
+            }
+            // Passwords need PAM for keyboard-interactive; plain password auth works without it.
+            val pam = passwords != PasswordMode.None && Files.exists(Path.of("/etc/pam.d/sshd"))
+            val pw = if (passwords == PasswordMode.PasswordOnly || passwords == PasswordMode.Both) "yes" else "no"
+            val kbd = if (passwords == PasswordMode.KeyboardInteractiveOnly || passwords == PasswordMode.Both) "yes" else "no"
             val port = ServerSocket(0).use { it.localPort }
             val cfg = dir.resolve("sshd_config")
             Files.writeString(
@@ -74,13 +99,13 @@ class SshdHarness private constructor(private val dir: Path, val port: Int, priv
                 HostKey ${dir.resolve("host_ed25519")}
                 PidFile ${dir.resolve("sshd.pid")}
                 AuthorizedKeysFile ${dir.resolve("authorized_keys")}
-                PasswordAuthentication no
-                KbdInteractiveAuthentication no
+                PasswordAuthentication $pw
+                KbdInteractiveAuthentication $kbd
                 PubkeyAuthentication yes
                 AllowStreamLocalForwarding yes
                 StrictModes no
                 PermitRootLogin prohibit-password
-                UsePAM no
+                UsePAM ${if (pam) "yes" else "no"}
                 LogLevel ERROR
                 """.trimIndent() + "\n",
             )
@@ -112,6 +137,21 @@ class SshdHarness private constructor(private val dir: Path, val port: Int, priv
             }
             p.destroyForcibly()
             skip("sshd did not start listening")
+        }
+
+        private fun ensurePasswordUser() {
+            Assumptions.assumeTrue(System.getProperty("user.name") == "root", "password tests need root to use a local test user")
+            val exists = ProcessBuilder("id", PASSWORD_USER).redirectErrorStream(true).start().let { it.inputStream.readBytes(); it.waitFor() == 0 }
+            val tmp = Files.createTempDirectory("pwuser")
+            try {
+                if (!exists) run(tmp, "useradd", "-m", "-s", "/bin/sh", PASSWORD_USER)
+                val p = ProcessBuilder("chpasswd").redirectErrorStream(true).start()
+                p.outputStream.use { it.write("$PASSWORD_USER:$PASSWORD\n".toByteArray()) }
+                val out = p.inputStream.readBytes().decodeToString()
+                check(p.waitFor() == 0) { "chpasswd failed: $out" }
+            } catch (e: Exception) {
+                skip("cannot create the password test user: ${e.message}")
+            } finally { tmp.toFile().deleteRecursively() }
         }
 
         private fun skip(msg: String): Nothing = throw org.opentest4j.TestAbortedException(msg)
