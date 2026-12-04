@@ -1,0 +1,421 @@
+From 2e18d40d74f7bbb86866a1d6fb415c649144b272 Mon Sep 17 00:00:00 2001
+From: Ilgax <ilgax@ilgax.dev>
+Date: Fri, 4 Dec 2026 14:13:42 +0000
+Subject: [PATCH] feat(server): send keepalives on the event stream
+
+A quiet workspace sent nothing on its event stream, so mobile networks,
+NATs and proxies that drop idle connections ended the stream without
+either side noticing until the next write.
+
+Write an SSE comment (": keepalive") when a stream has been idle for 15
+seconds. The write happens in the stream's own loop, so it can never
+land inside an event. CRUSH_SERVER_KEEPALIVE sets the interval in
+seconds, and 0 turns it off. The Crush client now skips comment lines
+instead of logging them as invalid events.
+---
+ docs/server/01-index.md               |   3 +-
+ docs/server/02-api.md                 |  11 +-
+ internal/client/proto.go              |   6 +
+ internal/client/proto_test.go         |  28 +++++
+ internal/server/proto.go              |  36 ++++++
+ internal/server/server.go             |  25 ++++
+ internal/server/sse_keepalive_test.go | 164 ++++++++++++++++++++++++++
+ 7 files changed, 270 insertions(+), 3 deletions(-)
+ create mode 100644 internal/server/sse_keepalive_test.go
+
+diff --git a/docs/server/01-index.md b/docs/server/01-index.md
+index a5d71825..36f9dbcf 100644
+--- a/docs/server/01-index.md
++++ b/docs/server/01-index.md
+@@ -320,6 +320,7 @@ workspace keeps the settings it was opened with. See
+ | `CRUSH_SERVER_READY_TIMEOUT` | `2m`, or `10s`   | client  | How long a client waits for a server: `2m` for one it just started, `10s` for one already running. Takes a duration like `30s` or `2m`. |
+ | `CRUSH_SERVER_IDLE_TIMEOUT`  | `60`             | server  | Seconds the server stays up after its last workspace closes. `0` means exit right away.                                                 |
+ | `CRUSH_SERVER_DETACH_GRACE`  | `10`             | server  | Seconds the server waits for a client that dropped off to come back. `0` means don't wait.                                              |
++| `CRUSH_SERVER_KEEPALIVE`     | `15`             | server  | Seconds an event stream can sit idle before the server sends it a keepalive comment. `0` means never.                                   |
+ | `CRUSH_DATA_DIR`             | `.crush`         | server  | Where project data goes when the client doesn't pass `--data-dir`.                                                                      |
+ | `CRUSH_SKIP_DATADIR_LOCK`    | off              | server  | Turns off the project lock file. Only for filesystems that don't support file locks.                                                    |
+ | `CRUSH_CACHE_DIR`            | `~/.cache/crush` | both    | Where the server folders go. See [Files](#files).                                                                                       |
+@@ -327,7 +328,7 @@ workspace keeps the settings it was opened with. See
+ | `XDG_RUNTIME_DIR`, `TMPDIR`  | not set          | both    | Where the default socket goes. See [Addresses](#addresses).                                                                             |
+ 
+ If a value doesn't make sense, Crush quietly uses the default. Watch the units:
+-`CRUSH_SERVER_READY_TIMEOUT` needs one, like `30s`, but the other two timeouts
++`CRUSH_SERVER_READY_TIMEOUT` needs one, like `30s`, but the other timeouts
+ take a plain number of seconds, like `30`.
+ 
+ The server reads its variables once, when it starts. When a client starts the
+diff --git a/docs/server/02-api.md b/docs/server/02-api.md
+index 652c72a4..4b039ed9 100644
+--- a/docs/server/02-api.md
++++ b/docs/server/02-api.md
+@@ -181,8 +181,15 @@ want closed.
+ ## Events
+ 
+ The event stream uses Server-Sent Events. Each event is a single `data:` line
+-followed by a blank line. The server sends no `event:` or `id:` lines and no
+-keepalives, so a quiet workspace sends nothing at all.
++followed by a blank line. The server sends no `event:` or `id:` lines.
++
++A stream that has been quiet for 15 seconds gets a comment line, `: keepalive`,
++followed by a blank line. It keeps proxies, NATs, and mobile networks from
++dropping a connection that looks dead. Comments are part of the SSE format, so
++a client should ignore any line that starts with a colon. The interval is
++`CRUSH_SERVER_KEEPALIVE`, in seconds, and `0` turns keepalives off (see
++[Options](/server/index#options)). A comment is always written between two
++events, never inside one.
+ 
+ This is what the server sent when a session was created:
+ 
+diff --git a/internal/client/proto.go b/internal/client/proto.go
+index 55c5552a..04b9ddf5 100644
+--- a/internal/client/proto.go
++++ b/internal/client/proto.go
+@@ -150,6 +150,12 @@ func (c *Client) SubscribeEvents(ctx context.Context, id string) (<-chan any, er
+ 				continue
+ 			}
+ 
++			// Lines starting with a colon are SSE comments, such as the
++			// server's keepalives.
++			if line[0] == ':' {
++				continue
++			}
++
+ 			data, ok := bytes.CutPrefix(line, []byte("data:"))
+ 			if !ok {
+ 				slog.Warn("Invalid event format", "line", string(line))
+diff --git a/internal/client/proto_test.go b/internal/client/proto_test.go
+index 870e5421..08f3bde2 100644
+--- a/internal/client/proto_test.go
++++ b/internal/client/proto_test.go
+@@ -287,3 +287,31 @@ func TestSendHiddenContinuation(t *testing.T) {
+ 	require.True(t, msg.HiddenUserMessage)
+ 	require.Equal(t, "Implement the plan.", msg.Prompt)
+ }
++
++// TestSubscribeEventsIgnoresComments checks that SSE comment lines, such as
++// the server's keepalives, neither end the stream nor produce events.
++func TestSubscribeEventsIgnoresComments(t *testing.T) {
++	t.Parallel()
++
++	payload := marshalSSEPayload(t)
++	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
++		w.Header().Set("Content-Type", "text/event-stream")
++		_, _ = fmt.Fprint(w, ": keepalive\n\n")
++		_, _ = fmt.Fprint(w, ":\n\n")
++		_, _ = fmt.Fprintf(w, "data: %s\n\n", payload)
++		_, _ = fmt.Fprint(w, ": keepalive\n\n")
++		_, _ = fmt.Fprintf(w, "data: %s\n\n", payload)
++	}))
++	defer srv.Close()
++
++	ctx, cancel := context.WithCancel(context.Background())
++	defer cancel()
++	events, err := captureClient(t, srv).SubscribeEvents(ctx, "ws1")
++	require.NoError(t, err)
++
++	var got int
++	for range events {
++		got++
++	}
++	require.Equal(t, 2, got, "only the data lines are events")
++}
+diff --git a/internal/server/proto.go b/internal/server/proto.go
+index e8884c76..ed906825 100644
+--- a/internal/server/proto.go
++++ b/internal/server/proto.go
+@@ -272,11 +272,33 @@ func (c *controllerV1) handleGetWorkspaceEvents(w http.ResponseWriter, r *http.R
+ 		return
+ 	}
+ 
++	// Keepalives are written from this loop, the only writer, so a comment
++	// can never land inside an event. The timer restarts after every write,
++	// so only a stream that has been idle for the whole interval gets one.
++	var keepalive <-chan time.Time
++	var idle *time.Timer
++	if d := c.server.keepalive; d > 0 {
++		idle = time.NewTimer(d)
++		defer idle.Stop()
++		keepalive = idle.C
++	}
++	wrote := func() {
++		if idle != nil {
++			idle.Reset(c.server.keepalive)
++		}
++	}
++
+ 	for {
+ 		select {
+ 		case <-r.Context().Done():
+ 			c.server.logDebug(r, "Stopping event stream")
+ 			return
++		case <-keepalive:
++			if err := writeKeepalive(w, flusher); err != nil {
++				writeFailed(err)
++				return
++			}
++			wrote()
+ 		case <-overflow:
+ 			// The client stopped keeping up (a suspended or wedged
+ 			// terminal) and events were dropped for it, possibly a
+@@ -301,6 +323,7 @@ func (c *controllerV1) handleGetWorkspaceEvents(w http.ResponseWriter, r *http.R
+ 				writeFailed(err)
+ 				return
+ 			}
++			wrote()
+ 		case sev, ok := <-sessions:
+ 			if !ok {
+ 				sessions = nil
+@@ -310,10 +333,23 @@ func (c *controllerV1) handleGetWorkspaceEvents(w http.ResponseWriter, r *http.R
+ 				writeFailed(err)
+ 				return
+ 			}
++			wrote()
+ 		}
+ 	}
+ }
+ 
++// writeKeepalive writes an SSE comment line, which clients ignore, so that
++// an idle stream still carries traffic.
++func writeKeepalive(w http.ResponseWriter, flusher *http.ResponseController) error {
++	if _, err := io.WriteString(w, ": keepalive\n\n"); err != nil {
++		return err
++	}
++	if err := flusher.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
++		return err
++	}
++	return nil
++}
++
+ // unblockWritesOnOverflow expires the stream's write deadline as soon as
+ // overflow closes, so that a write blocked on a client that stopped
+ // reading fails instead of hanging until the client resumes. A stream
+diff --git a/internal/server/server.go b/internal/server/server.go
+index b2e58301..767cfe91 100644
+--- a/internal/server/server.go
++++ b/internal/server/server.go
+@@ -11,6 +11,7 @@ import (
+ 	"os"
+ 	"path/filepath"
+ 	"runtime"
++	"strconv"
+ 	"strings"
+ 	"sync"
+ 	"sync/atomic"
+@@ -127,6 +128,10 @@ type Server struct {
+ 	backend *backend.Backend
+ 	logger  *slog.Logger
+ 
++	// keepalive is how long an event stream may sit idle before the
++	// server writes a comment line to it. Zero disables keepalives.
++	keepalive time.Duration
++
+ 	// selfShutdown runs the shutdown the backend asks for at most once.
+ 	// selfShutdownStarted is set before that shutdown begins and
+ 	// selfShutdownDone is closed once it has finished, so [Server.Serve]
+@@ -180,6 +185,7 @@ func NewServer(cfg *config.ConfigStore, network, address string) *Server {
+ 	s.Addr = address
+ 	s.network = network
+ 	s.selfShutdownDone = make(chan struct{})
++	s.keepalive = keepaliveFromEnv()
+ 
+ 	// The backend is created with a shutdown callback that triggers
+ 	// a graceful server shutdown (e.g. when the last workspace is
+@@ -194,6 +200,25 @@ func NewServer(cfg *config.ConfigStore, network, address string) *Server {
+ 	return s
+ }
+ 
++// DefaultKeepalive is how long an event stream may sit idle before the
++// server writes a keepalive comment to it. Mobile networks, NAT tables and
++// proxies drop connections that stay quiet for a while, and a quiet
++// workspace sends nothing otherwise. Overridable via CRUSH_SERVER_KEEPALIVE
++// (seconds; 0 turns keepalives off).
++const DefaultKeepalive = 15 * time.Second
++
++// keepaliveFromEnv returns the event stream keepalive interval, honoring a
++// CRUSH_SERVER_KEEPALIVE override in whole seconds. Zero is accepted and
++// disables keepalives; anything unparseable or negative uses the default.
++func keepaliveFromEnv() time.Duration {
++	if v := os.Getenv("CRUSH_SERVER_KEEPALIVE"); v != "" {
++		if secs, err := strconv.Atoi(v); err == nil && secs >= 0 {
++			return time.Duration(secs) * time.Second
++		}
++	}
++	return DefaultKeepalive
++}
++
+ // shutdownSelf starts the graceful shutdown the backend asks for when the
+ // server has gone idle. The backend can ask more than once (a client's
+ // request and the idle timer, say), so only the first call does anything.
+diff --git a/internal/server/sse_keepalive_test.go b/internal/server/sse_keepalive_test.go
+new file mode 100644
+index 00000000..411ad941
+--- /dev/null
++++ b/internal/server/sse_keepalive_test.go
+@@ -0,0 +1,164 @@
++package server
++
++import (
++	"bufio"
++	"context"
++	"fmt"
++	"net/http"
++	"net/url"
++	"strings"
++	"sync"
++	"testing"
++	"time"
++
++	"github.com/charmbracelet/crush/internal/message"
++	"github.com/charmbracelet/crush/internal/pubsub"
++	"github.com/google/uuid"
++	"github.com/stretchr/testify/require"
++)
++
++// rawSSE is an event stream read block by block, exactly as it came off the
++// wire.
++type rawSSE struct {
++	blocks chan string
++}
++
++// openRawSSE opens the workspace's event stream and returns its blocks (the
++// text between blank lines) as they arrive. The channel closes when the
++// stream ends.
++func (h *e2eHarness) openRawSSE(t *testing.T, workspaceID string) *rawSSE {
++	t.Helper()
++	ctx, cancel := context.WithCancel(t.Context())
++	q := url.Values{"client_id": []string{uuid.New().String()}}
++	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
++		h.httpSrv.URL+"/v1/workspaces/"+workspaceID+"/events?"+q.Encode(), nil)
++	require.NoError(t, err)
++	resp, err := h.httpSrv.Client().Do(req)
++	require.NoError(t, err)
++	require.Equal(t, http.StatusOK, resp.StatusCode)
++
++	s := &rawSSE{blocks: make(chan string, 4096)}
++	h.sseWG.Go(func() {
++		defer resp.Body.Close()
++		defer close(s.blocks)
++		r := bufio.NewReader(resp.Body)
++		var block strings.Builder
++		for {
++			line, err := r.ReadString('\n')
++			if err != nil {
++				return
++			}
++			if line == "\n" {
++				s.blocks <- block.String()
++				block.Reset()
++				continue
++			}
++			block.WriteString(line)
++		}
++	})
++	t.Cleanup(cancel)
++	return s
++}
++
++func (s *rawSSE) next(t *testing.T, timeout time.Duration) (string, bool) {
++	t.Helper()
++	select {
++	case b, ok := <-s.blocks:
++		return b, ok
++	case <-time.After(timeout):
++		return "", false
++	}
++}
++
++func TestSSEKeepaliveSentOnIdleStream(t *testing.T) {
++	t.Parallel()
++	h := newE2EHarness(t)
++	h.srv.keepalive = 20 * time.Millisecond
++
++	s := h.openRawSSE(t, h.workspace.ID)
++	// The host theme and client session replays come first; skip to the
++	// first keepalive.
++	deadline := time.After(5 * time.Second)
++	for {
++		select {
++		case b := <-s.blocks:
++			if b == ": keepalive\n" {
++				return
++			}
++		case <-deadline:
++			t.Fatal("no keepalive on an idle stream")
++		}
++	}
++}
++
++func TestSSEKeepaliveDisabled(t *testing.T) {
++	t.Parallel()
++	h := newE2EHarness(t)
++	h.srv.keepalive = 0
++
++	s := h.openRawSSE(t, h.workspace.ID)
++	// Drain whatever the stream replays on connect, then expect silence.
++	for {
++		b, ok := s.next(t, 300*time.Millisecond)
++		if !ok {
++			return
++		}
++		require.NotContains(t, b, "keepalive")
++	}
++}
++
++// TestSSEKeepaliveDoesNotSplitEvents publishes events while keepalives fire
++// as fast as possible and checks that every block on the wire is either
++// one whole data line or one whole comment.
++func TestSSEKeepaliveDoesNotSplitEvents(t *testing.T) {
++	t.Parallel()
++	h := newE2EHarness(t)
++	h.srv.keepalive = time.Millisecond
++
++	s := h.openRawSSE(t, h.workspace.ID)
++	var wg sync.WaitGroup
++	wg.Go(func() {
++		for i := range 200 {
++			h.app.SendEvent(pubsub.Event[message.Message]{
++				Type:    pubsub.UpdatedEvent,
++				Payload: message.Message{ID: fmt.Sprintf("m-%d", i), SessionID: "s", Role: message.Assistant},
++			})
++			time.Sleep(time.Millisecond)
++		}
++	})
++
++	var events, comments int
++	deadline := time.After(10 * time.Second)
++	for events < 200 {
++		select {
++		case b := <-s.blocks:
++			switch {
++			case b == ": keepalive\n":
++				comments++
++			case strings.HasPrefix(b, "data: {") && strings.Count(b, "\n") == 1 && strings.HasSuffix(b, "}\n"):
++				if strings.Contains(b, `"id":"m-`) {
++					events++
++				}
++			default:
++				t.Fatalf("malformed block on the stream: %q", b)
++			}
++		case <-deadline:
++			t.Fatalf("timed out after %d events", events)
++		}
++	}
++	wg.Wait()
++	require.Positive(t, comments)
++}
++
++func TestKeepaliveFromEnv(t *testing.T) {
++	t.Setenv("CRUSH_SERVER_KEEPALIVE", "")
++	require.Equal(t, DefaultKeepalive, keepaliveFromEnv())
++	t.Setenv("CRUSH_SERVER_KEEPALIVE", "3")
++	require.Equal(t, 3*time.Second, keepaliveFromEnv())
++	t.Setenv("CRUSH_SERVER_KEEPALIVE", "0")
++	require.Zero(t, keepaliveFromEnv())
++	t.Setenv("CRUSH_SERVER_KEEPALIVE", "-1")
++	require.Equal(t, DefaultKeepalive, keepaliveFromEnv())
++	t.Setenv("CRUSH_SERVER_KEEPALIVE", "soon")
++	require.Equal(t, DefaultKeepalive, keepaliveFromEnv())
++}
+-- 
+2.43.0
+
