@@ -61,6 +61,17 @@ fun MainScreen(vm: AppViewModel) {
     val profiles by vm.profiles.collectAsStateWithLifecycle()
     val notice by vm.notice.collectAsStateWithLifecycle()
 
+    val pendingFolder by vm.pendingFolder.collectAsStateWithLifecycle()
+    pendingFolder?.let { f ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = vm::cancelCreateFolder,
+            title = { Text("Create folder?") },
+            text = { Text("Create ${f.absolute} on ${f.serverName}?") },
+            confirmButton = { androidx.compose.material3.TextButton(vm::confirmCreateFolder) { Text("Create") } },
+            dismissButton = { androidx.compose.material3.TextButton(vm::cancelCreateFolder) { Text("Cancel") } },
+        )
+    }
+
     BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
 
     ModalNavigationDrawer(

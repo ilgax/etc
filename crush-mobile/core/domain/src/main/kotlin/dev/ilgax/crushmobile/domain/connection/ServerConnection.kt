@@ -8,7 +8,6 @@ import dev.ilgax.crushmobile.api.model.VersionInfo
 import dev.ilgax.crushmobile.domain.profile.AppKey
 import dev.ilgax.crushmobile.domain.profile.AuthKind
 import dev.ilgax.crushmobile.domain.profile.ConnectionProfile
-import dev.ilgax.crushmobile.domain.profile.ProfileKind
 import dev.ilgax.crushmobile.domain.profile.SecretStore
 import dev.ilgax.crushmobile.domain.workspace.WorkspaceSession
 import dev.ilgax.crushmobile.transport.FileKeyIdentity
@@ -211,16 +210,22 @@ public class ServerConnection(
         transportOrNull = null; apiOrNull = null; eventsOrNull = null; socketPath = null
     }
 
-    /**
-     * The absolute folder for [path]: `~` forms are expanded on the server (the API wants absolute
-     * paths) and, for the Termux profile, created when missing (D36). Other paths are returned as typed.
-     */
-    public suspend fun resolveFolder(path: String): String {
+    /** A folder on the server: its absolute path and whether it exists. */
+    public class FolderInfo(public val absolute: String, public val exists: Boolean)
+
+    /** Expands `~` forms on the server (the API wants absolute paths) and checks that the folder exists. */
+    public suspend fun inspectFolder(path: String): FolderInfo {
         val p = path.trim()
-        if (!FolderPaths.isHomeRelative(p)) return p
-        val r = transport.run("sh -c " + shellQuote(FolderPaths.script(p, create = profile.kind == ProfileKind.LocalTermux)), 15_000)
-        if (!r.ok || r.stdout.isBlank()) throw IOException("Cannot open $p on the server: " + r.stderr.trim().ifBlank { "exit ${r.exit}" })
-        return r.stdout.trim()
+        val r = transport.run("sh -c " + shellQuote(FolderPaths.inspectScript(p)), 15_000)
+        val lines = r.stdout.lines().filter { it.isNotBlank() }
+        if (!r.ok || lines.size < 2) throw IOException("Cannot look at $p on the server: " + r.stderr.trim().ifBlank { "exit ${r.exit}" })
+        return FolderInfo(lines[0], lines[1].trim() == "1")
+    }
+
+    /** `mkdir -p` of [absolute] on the server. */
+    public suspend fun createFolder(absolute: String) {
+        val r = transport.run("sh -c " + shellQuote(FolderPaths.createScript(absolute)), 15_000)
+        if (!r.ok) throw IOException("Cannot create $absolute: " + r.stderr.trim().ifBlank { "exit ${r.exit}" })
     }
 
     /** Closes workspaces and the SSH session. */

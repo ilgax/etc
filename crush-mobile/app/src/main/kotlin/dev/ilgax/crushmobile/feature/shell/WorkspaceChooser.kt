@@ -33,7 +33,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 @Composable
 fun WorkspaceChooser(vm: AppViewModel) {
     val profile by vm.selectedProfile.collectAsStateWithLifecycle()
-    var path by remember(profile?.id) { mutableStateOf(profile?.defaultFolder.orEmpty()) }
+    val default by vm.defaultFolder.collectAsStateWithLifecycle()
+    var path by remember(profile?.id, default) { mutableStateOf(default) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Open a folder", style = MaterialTheme.typography.titleLarge)
         Text(

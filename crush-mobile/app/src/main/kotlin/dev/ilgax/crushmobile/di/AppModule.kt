@@ -11,12 +11,14 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import dev.ilgax.crushmobile.data.AndroidKeystoreKeys
+import dev.ilgax.crushmobile.data.DataStoreFolderSettings
 import dev.ilgax.crushmobile.data.DataStoreProfileRepository
 import dev.ilgax.crushmobile.data.EncryptedSecretStore
 import dev.ilgax.crushmobile.data.KeystoreAppKey
 import dev.ilgax.crushmobile.domain.connection.ConnectionDeps
 import dev.ilgax.crushmobile.domain.connection.UserPrompter
 import dev.ilgax.crushmobile.domain.profile.AppKey
+import dev.ilgax.crushmobile.domain.profile.FolderSettings
 import dev.ilgax.crushmobile.domain.profile.ProfileRepository
 import dev.ilgax.crushmobile.domain.profile.SecretStore
 import dev.ilgax.crushmobile.domain.termux.SetupStamp
@@ -56,6 +58,9 @@ object AppModule {
 
     @Provides @Singleton
     fun profiles(store: DataStore<Preferences>): ProfileRepository = DataStoreProfileRepository(store)
+
+    @Provides @Singleton
+    fun folderSettings(store: DataStore<Preferences>): FolderSettings = DataStoreFolderSettings(store)
 
     @Provides @Singleton
     fun secrets(@ApplicationContext ctx: Context): SecretStore =

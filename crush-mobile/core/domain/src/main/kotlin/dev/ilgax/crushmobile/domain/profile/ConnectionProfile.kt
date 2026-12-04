@@ -60,12 +60,6 @@ public data class ConnectionProfile(
         const val MAX_RECENT: Int = 8
     }
 
-    /**
-     * Folder the open-a-folder fields start with (D36): `~/projects` on the phone's Termux (created
-     * on first open), the home directory on other servers (nothing is created there).
-     */
-    public val defaultFolder: String get() = if (kind == ProfileKind.LocalTermux) "~/projects" else "~"
-
     /** Remembers [path] as the most recent workspace. */
     public fun withRecentWorkspace(path: String): ConnectionProfile =
         copy(recentWorkspaces = (listOf(path) + recentWorkspaces.filter { it != path }).take(MAX_RECENT))

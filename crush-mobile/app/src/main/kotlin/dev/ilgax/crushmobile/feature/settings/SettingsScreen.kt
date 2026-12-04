@@ -36,6 +36,8 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.ilgax.crushmobile.domain.connection.ServerConnection
 import dev.ilgax.crushmobile.domain.profile.AppKey
 import dev.ilgax.crushmobile.domain.profile.ConnectionProfile
+import dev.ilgax.crushmobile.domain.profile.FolderDefaults
+import dev.ilgax.crushmobile.domain.profile.FolderSettings
 import dev.ilgax.crushmobile.domain.profile.ProfileRepository
 import dev.ilgax.crushmobile.domain.profile.SecretStore
 import dev.ilgax.crushmobile.transport.KnownHostsStore
@@ -45,6 +47,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -63,11 +66,20 @@ class SettingsViewModel @Inject constructor(
     private val knownHosts: KnownHostsStore,
     private val secrets: SecretStore,
     private val repo: ProfileRepository,
+    private val folders: FolderSettings,
 ) : ViewModel() {
     private val _state = MutableStateFlow(SettingsState())
     val state: StateFlow<SettingsState> = _state.asStateFlow()
 
     init { refresh() }
+
+    /** Current default folders, for the text fields (loaded once). */
+    val folderDefaults: StateFlow<FolderDefaults?> = folders.defaults
+        .let { f -> kotlinx.coroutines.flow.flow { emit(f.first()) } }
+        .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, null)
+
+    fun setTermuxFolder(path: String) { viewModelScope.launch { folders.setTermux(path) } }
+    fun setSshFolder(path: String) { viewModelScope.launch { folders.setSsh(path) } }
 
     fun refresh() {
         viewModelScope.launch {
@@ -131,6 +143,14 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) 
                 }
             }
 
+            SectionLabel("Default folders")
+            Muted("Pre-filled when you open a folder. A missing folder is created without asking in Termux; on SSH servers you are asked first.")
+            val fd by vm.folderDefaults.collectAsStateWithLifecycle()
+            fd?.let { d ->
+                FolderField("Termux default folder", d.termux, FolderDefaults.DEFAULT_TERMUX, vm::setTermuxFolder)
+                FolderField("SSH default folder", d.ssh, FolderDefaults.DEFAULT_SSH, vm::setSshFolder)
+            }
+
             SectionLabel("Appearance")
             Muted("The app follows the theme of the Crush workspace you have open (D26).")
 
@@ -151,6 +171,15 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) 
             dismissButton = { TextButton({ confirmRegen = false }) { Text("Cancel") } },
         )
     }
+}
+
+@Composable
+private fun FolderField(label: String, initial: String, default: String, onChange: (String) -> Unit) {
+    var text by remember { mutableStateOf(initial) }
+    androidx.compose.material3.OutlinedTextField(
+        text, { text = it; onChange(it) }, Modifier.fillMaxWidth(), singleLine = true,
+        label = { Text(label) }, supportingText = { Text("Empty uses $default") },
+    )
 }
 
 @Composable

@@ -1,17 +1,19 @@
 package dev.ilgax.crushmobile.domain.connection
 
-/** Home-relative folder paths (`~`, `~/x`) and the shell snippet that turns them into absolute ones. */
+/** Folder paths on the server and the POSIX sh snippets that resolve, test and create them. */
 public object FolderPaths {
     public fun isHomeRelative(path: String): Boolean = path == "~" || path.startsWith("~/")
 
-    /**
-     * POSIX sh that prints the absolute form of the home-relative [path] (no newline). With [create]
-     * the folder is made first (`mkdir -p`). The path is quoted, so it may contain anything.
-     */
-    public fun script(path: String, create: Boolean): String {
-        require(isHomeRelative(path)) { "not a home-relative path: $path" }
+    /** sh word for [path]: `~` forms become `"$HOME"` plus the quoted rest, anything else is quoted. */
+    public fun word(path: String): String {
+        if (!isHomeRelative(path)) return shellQuote(path)
         val rest = path.removePrefix("~").trimEnd('/')
-        val target = "\"\$HOME\"" + if (rest.isEmpty()) "" else shellQuote(rest)
-        return "p=$target; " + (if (create) "mkdir -p \"\$p\" && " else "") + "printf %s \"\$p\""
+        return "\"\$HOME\"" + if (rest.isEmpty()) "" else shellQuote(rest)
     }
+
+    /** Prints the absolute path, a newline, and `1` when it is an existing directory else `0`. */
+    public fun inspectScript(path: String): String = "p=${word(path)}; printf '%s\\n' \"\$p\"; if [ -d \"\$p\" ]; then echo 1; else echo 0; fi"
+
+    /** Creates the folder (and parents). */
+    public fun createScript(absolute: String): String = "mkdir -p ${shellQuote(absolute)}"
 }

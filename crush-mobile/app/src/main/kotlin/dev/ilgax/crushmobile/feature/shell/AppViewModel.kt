@@ -9,6 +9,8 @@ import dev.ilgax.crushmobile.domain.connection.ConnectionFailureException
 import dev.ilgax.crushmobile.domain.connection.ConnectionState
 import dev.ilgax.crushmobile.domain.connection.ServerConnection
 import dev.ilgax.crushmobile.domain.profile.ConnectionProfile
+import dev.ilgax.crushmobile.domain.profile.FolderDefaults
+import dev.ilgax.crushmobile.domain.profile.FolderSettings
 import dev.ilgax.crushmobile.domain.profile.ProfileKind
 import dev.ilgax.crushmobile.domain.profile.ProfileRepository
 import dev.ilgax.crushmobile.domain.profile.SecretStore
@@ -60,6 +62,7 @@ class AppViewModel @Inject constructor(
     private val secrets: SecretStore,
     private val connections: Connections,
     private val keeper: TermuxSetupKeeper,
+    private val folderSettings: FolderSettings,
     private val knownHosts: KnownHostsStore,
     val prompts: PromptBridge,
 ) : ViewModel() {
@@ -77,6 +80,17 @@ class AppViewModel @Inject constructor(
 
     private val _selectedProfileId = MutableStateFlow<String?>(null)
     val selectedProfileId: StateFlow<String?> = _selectedProfileId.asStateFlow()
+
+    /** What the open-a-folder fields start with for the selected connection (Settings, D36). */
+    val defaultFolder: StateFlow<String> by lazy {
+        combine(selectedProfile, folderSettings.defaults) { p, d -> p?.let(d::forProfile).orEmpty() }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, "")
+    }
+
+    /** A folder that does not exist on an SSH server: the user is asked before it is created. */
+    data class PendingFolder(val absolute: String, val serverName: String)
+    private val _pendingFolder = MutableStateFlow<PendingFolder?>(null)
+    val pendingFolder: StateFlow<PendingFolder?> = _pendingFolder.asStateFlow()
 
     val selectedProfile: StateFlow<ConnectionProfile?> = combine(profiles, _selectedProfileId) { ps, id -> ps.firstOrNull { it.id == id } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -214,22 +228,56 @@ class AppViewModel @Inject constructor(
         val conn = selectedConnection.value ?: return
         if (p.isEmpty()) return
         clearWorkspace()
+        _pendingFolder.value = null
         _workspace.value = WorkspaceUi.Opening(p)
         _tab.value = Tab.Chat
         workspaceJob = viewModelScope.launch {
             try {
-                val abs = conn.resolveFolder(p) // `~` forms become absolute; the Termux default is created
-                if (abs != p) _workspace.value = WorkspaceUi.Opening(abs)
-                val ws = connections.workspace(conn, abs)
-                _workspace.value = WorkspaceUi.Open(abs, ws)
-                repo.get(conn.profile.id)?.let { repo.upsert(it.withRecentWorkspace(abs)) }
-                ws.sessions.value.firstOrNull()?.let { selectSession(it.id) }
+                val info = conn.inspectFolder(p) // `~` forms become absolute
+                if (info.absolute != p) _workspace.value = WorkspaceUi.Opening(info.absolute)
+                if (!info.exists) {
+                    if (conn.profile.kind == ProfileKind.LocalTermux) {
+                        conn.createFolder(info.absolute) // on the phone: silently
+                    } else {
+                        _workspace.value = null // back on the folder screen, with the question on top
+                        _pendingFolder.value = PendingFolder(info.absolute, conn.profile.name)
+                        return@launch
+                    }
+                }
+                openResolved(conn, info.absolute)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 _workspace.value = WorkspaceUi.Failed(p, e.message ?: e.javaClass.simpleName)
             }
         }
+    }
+
+    /** The user agreed to create the missing folder on the SSH server. */
+    fun confirmCreateFolder() {
+        val pending = _pendingFolder.value ?: return
+        val conn = selectedConnection.value ?: return
+        _pendingFolder.value = null
+        _workspace.value = WorkspaceUi.Opening(pending.absolute)
+        workspaceJob = viewModelScope.launch {
+            try {
+                conn.createFolder(pending.absolute)
+                openResolved(conn, pending.absolute)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _workspace.value = WorkspaceUi.Failed(pending.absolute, e.message ?: e.javaClass.simpleName)
+            }
+        }
+    }
+
+    fun cancelCreateFolder() { _pendingFolder.value = null }
+
+    private suspend fun openResolved(conn: ServerConnection, abs: String) {
+        val ws = connections.workspace(conn, abs)
+        _workspace.value = WorkspaceUi.Open(abs, ws)
+        repo.get(conn.profile.id)?.let { repo.upsert(it.withRecentWorkspace(abs)) }
+        ws.sessions.value.firstOrNull()?.let { selectSession(it.id) }
     }
 
     fun closeWorkspace() {
