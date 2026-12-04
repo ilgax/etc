@@ -9,6 +9,7 @@ import android.os.Looper
 import android.system.Os
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.View
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -126,12 +127,31 @@ internal class TerminalLink(
     /** Set when the remote side ended or failed, to show a notice. */
     var ended by mutableStateOf<String?>(null)
 
-    fun createView(fg: Int, bg: Int, cursor: Int): TerminalView {
+    /**
+     * Builds the terminal view. Every step is guarded: a failure (missing native library, no FIFO,
+     * a view call that throws) shows up in [ended] and the tab stays alive instead of crashing the app.
+     */
+    fun createView(fg: Int, bg: Int, cursor: Int): View = try {
+        build(fg, bg, cursor)
+    } catch (t: Throwable) {
+        if (t is VirtualMachineError) throw t
+        close()
+        ended = "The terminal could not start: ${t.javaClass.simpleName}: ${t.message ?: "no details"}"
+        View(ctx)
+    }
+
+    private fun build(fg: Int, bg: Int, cursor: Int): TerminalView {
         colors = Triple(fg, bg, cursor)
+        // Loads libtermux.so up front so a missing or incompatible library is reported here.
+        try {
+            System.loadLibrary("termux")
+        } catch (e: UnsatisfiedLinkError) {
+            throw IllegalStateException("the native terminal library cannot be loaded on this device (${e.message})", e)
+        }
         val v = TerminalView(ctx, null)
         view = v
         v.setTerminalViewClient(ViewClient(v))
-        v.setTypeface(Typeface.MONOSPACE)
+        // setTextSize creates the renderer; TerminalView.setTypeface dereferences it, so it must not come first.
         v.setTextSize((14 * ctx.resources.displayMetrics.scaledDensity).toInt())
         v.isFocusable = true
         v.isFocusableInTouchMode = true
@@ -140,8 +160,8 @@ internal class TerminalLink(
         Os.mkfifo(f.path, 384) // 0600
         val s = TerminalSession(
             "/system/bin/sh", ctx.filesDir.path,
-            arrayOf("sh", "-c", "stty raw -echo 2>/dev/null; exec cat > '${f.path}'"),
-            arrayOf("TERM=xterm-256color"), null, SessionClient(),
+            arrayOf("sh", "-c", TerminalCommand.localInputBridge(f.path)),
+            arrayOf("TERM=xterm-256color", "PATH=/system/bin:/system/xbin:/vendor/bin", "HOME=${ctx.filesDir.path}"), null, SessionClient(),
         )
         session = s
         v.attachSession(s)
@@ -217,6 +237,8 @@ internal class TerminalLink(
                 }
             }
         } catch (_: IOException) {
+        } catch (e: Exception) {
+            end("Terminal input stopped: ${e.message ?: e.javaClass.simpleName}")
         }
     }
 

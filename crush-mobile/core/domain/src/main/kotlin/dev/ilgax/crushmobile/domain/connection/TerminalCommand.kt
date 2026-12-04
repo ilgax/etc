@@ -14,4 +14,11 @@ public object TerminalCommand {
         val crush = CrushServerLauncher.expandable(profile.crushCommand, "crush command")
         return "$env cd ${shellQuote(cwd)} && exec $crush"
     }
+
+    /**
+     * The inert local process behind the terminal view: it puts its pty in raw mode and copies
+     * everything the view writes (keys, pastes, emulator replies) into the FIFO at [fifo], from
+     * where the app forwards it to the SSH channel.
+     */
+    public fun localInputBridge(fifo: String): String = "stty raw -echo 2>/dev/null; exec cat > ${shellQuote(fifo)}"
 }
