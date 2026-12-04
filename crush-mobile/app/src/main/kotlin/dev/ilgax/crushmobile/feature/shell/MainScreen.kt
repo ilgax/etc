@@ -177,6 +177,7 @@ private fun ConnectedChat(
     sessionId: String?,
 ) {
     val sessionLoading by vm.sessionLoading.collectAsStateWithLifecycle()
+    val hyperSignIn by vm.hyperSignIn.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize()) {
         cs.versionWarning?.let {
             dev.ilgax.crushmobile.ui.components.Banner(
@@ -199,6 +200,7 @@ private fun ConnectedChat(
                 else -> ChatScreen(
                     chat = chat, workspace = workspace.session,
                     onOpenTerminal = { vm.selectTab(Tab.Terminal) }, onRetryAgent = vm::retryAgent,
+                    hyperSignIn = hyperSignIn, onUsePrism = vm::startHyperSignIn, onCloseSignIn = vm::closeHyperSignIn,
                 )
             }
         }
