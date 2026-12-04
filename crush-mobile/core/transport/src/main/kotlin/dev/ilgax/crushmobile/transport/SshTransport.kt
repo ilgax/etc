@@ -55,7 +55,8 @@ public class SshTransport(
         quietly { session?.disconnect() }
         val jsch = JSch()
         identity.register(jsch)
-        jsch.hostKeyRepository = VerifierRepository(hostKeyVerifier)
+        val repo = VerifierRepository(hostKeyVerifier)
+        jsch.hostKeyRepository = repo
         val s = jsch.getSession(config.user, config.host, config.port)
         s.setConfig("StrictHostKeyChecking", "yes")
         s.setConfig("PreferredAuthentications", "publickey")
@@ -65,6 +66,7 @@ public class SshTransport(
         try {
             s.connect(config.connectTimeoutMs)
         } catch (e: JSchException) {
+            repo.failure?.let { throw it } // HostKeyChangedException etc., not JSch's generic message
             throw IOException("SSH connect to ${config.host}:${config.port} failed: ${e.message}", e)
         }
         session = s

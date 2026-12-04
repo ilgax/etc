@@ -14,9 +14,9 @@ import java.util.concurrent.TimeUnit
  * freshly generated client key. Skips the calling test (via JUnit assumptions)
  * when sshd / ssh-keygen are not available.
  */
-class SshdHarness private constructor(private val dir: Path, val port: Int, private val process: Process) : Closeable {
+class SshdHarness private constructor(private val dir: Path, val port: Int, private var process: Process) : Closeable {
     val clientKey: Path = dir.resolve("client_ed25519")
-    val hostPublicKey: String = Files.readString(dir.resolve("host_ed25519.pub")).trim()
+    val hostPublicKey: String get() = Files.readString(dir.resolve("host_ed25519.pub")).trim()
     val user: String = System.getProperty("user.name") ?: "root"
 
     /** Known-hosts line for the generated host key. */
@@ -29,6 +29,20 @@ class SshdHarness private constructor(private val dir: Path, val port: Int, priv
     )
 
     fun identity(): SshIdentity = FileKeyIdentity(clientKey)
+
+    /** Stops sshd, generates a new host key and starts sshd again on the same port. */
+    fun restartWithNewHostKey() {
+        stop()
+        Files.delete(dir.resolve("host_ed25519")); Files.delete(dir.resolve("host_ed25519.pub"))
+        run(dir, "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", dir.resolve("host_ed25519").toString())
+        process = launch(dir, port)
+        waitListening(process, dir, port)
+    }
+
+    private fun stop() {
+        process.destroy()
+        if (!process.waitFor(5, TimeUnit.SECONDS)) process.destroyForcibly()
+    }
 
     override fun close() {
         process.destroy()
@@ -70,10 +84,18 @@ class SshdHarness private constructor(private val dir: Path, val port: Int, priv
                 LogLevel ERROR
                 """.trimIndent() + "\n",
             )
-            val p = ProcessBuilder(SSHD, "-D", "-e", "-f", cfg.toString(), "-p", port.toString())
+            val p = launch(dir, port)
+            waitListening(p, dir, port)
+            return SshdHarness(dir, port, p)
+        }
+
+        private fun launch(dir: Path, port: Int): Process =
+            ProcessBuilder(SSHD, "-D", "-e", "-f", dir.resolve("sshd_config").toString(), "-p", port.toString())
                 .redirectErrorStream(true)
                 .redirectOutput(dir.resolve("sshd.log").toFile())
                 .start()
+
+        private fun waitListening(p: Process, dir: Path, port: Int) {
             val deadline = System.currentTimeMillis() + 10_000
             while (System.currentTimeMillis() < deadline) {
                 if (!p.isAlive) {
@@ -83,7 +105,7 @@ class SshdHarness private constructor(private val dir: Path, val port: Int, priv
                 }
                 try {
                     Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 200) }
-                    return SshdHarness(dir, port, p)
+                    return
                 } catch (_: Exception) {
                     Thread.sleep(50)
                 }
