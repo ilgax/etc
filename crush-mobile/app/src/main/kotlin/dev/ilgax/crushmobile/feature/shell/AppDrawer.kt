@@ -86,6 +86,7 @@ fun AppDrawer(vm: AppViewModel, closeDrawer: () -> Unit) {
                         p, state, selected = p.id == selected,
                         onClick = { vm.selectProfile(p.id); if (p.id == selected && state is ConnectionState.Connected) Unit else Unit },
                         onEdit = { vm.navigate(Screen.EditConnection(p.id)); closeDrawer() },
+                        onTermuxSetup = { vm.navigate(Screen.TermuxSetup); closeDrawer() },
                         onDisconnect = { vm.disconnect(p.id) },
                         onDelete = { deleting = p },
                     )
@@ -144,6 +145,7 @@ private fun ConnectionRow(
     selected: Boolean,
     onClick: () -> Unit,
     onEdit: () -> Unit,
+    onTermuxSetup: () -> Unit,
     onDisconnect: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -173,6 +175,7 @@ private fun ConnectionRow(
         IconButton(onClick = { menu = true }) {
             Icon(Icons.Filled.MoreVert, "More")
             DropdownMenu(menu, { menu = false }) {
+                if (p.kind == ProfileKind.LocalTermux) DropdownMenuItem({ Text("Termux setup") }, { menu = false; onTermuxSetup() })
                 DropdownMenuItem({ Text("Edit") }, { menu = false; onEdit() })
                 if (state is ConnectionState.Connected) DropdownMenuItem({ Text("Disconnect") }, { menu = false; onDisconnect() })
                 DropdownMenuItem({ Text("Delete") }, { menu = false; onDelete() })

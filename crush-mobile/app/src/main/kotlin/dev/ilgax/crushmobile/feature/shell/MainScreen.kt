@@ -123,7 +123,7 @@ fun MainScreen(vm: AppViewModel) {
                             Icons.Filled.Settings, profile!!.name, "Not connected.",
                             primaryLabel = "Connect", onPrimary = { vm.connect(profile!!.id) },
                         )
-                        is ConnectionState.Failed -> FailureView(vm, profile!!.id, cs.failure)
+                        is ConnectionState.Failed -> FailureView(vm, profile!!.id, cs.failure, profile!!.kind == dev.ilgax.crushmobile.domain.profile.ProfileKind.LocalTermux)
                         is ConnectionState.Connected -> when (tab) {
                             Tab.Terminal -> vm.liveConnections.collectAsStateWithLifecycle().value[profile!!.id]?.let { conn ->
                                 key(profile!!.id, workspace?.path) { TerminalScreen(conn, workspace?.path) }
@@ -138,7 +138,7 @@ fun MainScreen(vm: AppViewModel) {
 }
 
 @Composable
-private fun FailureView(vm: AppViewModel, profileId: String, f: ConnectionFailure) {
+private fun FailureView(vm: AppViewModel, profileId: String, f: ConnectionFailure, isTermux: Boolean) {
     when (f) {
         is ConnectionFailure.HostKeyChanged -> ErrorState(
             f.title, f.detail, primaryLabel = "Forget old key and reconnect", onPrimary = { vm.forgetHostKeyAndRetry(f) },
@@ -151,7 +151,8 @@ private fun FailureView(vm: AppViewModel, profileId: String, f: ConnectionFailur
         )
         else -> ErrorState(
             f.title, f.detail, onPrimary = { vm.connect(profileId) },
-            secondaryLabel = "Edit connection", onSecondary = { vm.navigate(Screen.EditConnection(profileId)) },
+            secondaryLabel = if (isTermux) "Repair Termux setup" else "Edit connection",
+            onSecondary = { vm.navigate(if (isTermux) Screen.TermuxSetup else Screen.EditConnection(profileId)) },
         )
     }
 }
