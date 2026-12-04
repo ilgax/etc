@@ -12,6 +12,7 @@
     <application
         android:name=".CrushApp"
         android:allowBackup="false"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:label="Crush"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <activity

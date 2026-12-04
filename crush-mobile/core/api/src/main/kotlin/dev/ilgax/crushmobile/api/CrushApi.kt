@@ -87,13 +87,20 @@ public object PermissionAction {
 }
 
 /**
+ * Host in every request URL. Requests travel as HTTP inside an SSH channel to a unix socket and
+ * the host is never resolved; the app's network security config permits cleartext for exactly
+ * this name, so it must equal `TRANSPORT_HOST` (`:core:transport`).
+ */
+public const val API_HOST: String = "crush"
+
+/**
  * Suspending REST client for the Crush server API (`/v1`). [client] decides how
  * bytes reach the server (see the `:core:transport` module); the host in
  * [baseUrl] is arbitrary.
  */
 public class CrushApi(
     client: OkHttpClient,
-    public val baseUrl: HttpUrl = "http://crush".toHttpUrl(),
+    public val baseUrl: HttpUrl = "http://$API_HOST".toHttpUrl(),
     private val json: Json = CrushJson,
 ) {
     // Responses are small and bounded; per-call timeouts keep a wedged tunnel from hanging forever.
