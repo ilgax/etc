@@ -64,6 +64,10 @@ public enum class Route(public val method: String, public val template: String) 
     CREATE_SESSION("POST", "/v1/workspaces/{id}/sessions"),
     GET_SESSION("GET", "/v1/workspaces/{id}/sessions/{sid}"),
     DELETE_SESSION("DELETE", "/v1/workspaces/{id}/sessions/{sid}"),
+    UPDATE_SESSION("PUT", "/v1/workspaces/{id}/sessions/{sid}"),
+    AUTO_APPROVE_SESSION("POST", "/v1/workspaces/{id}/sessions/{sid}/auto-approve"),
+    SUMMARIZE_SESSION("POST", "/v1/workspaces/{id}/agent/sessions/{sid}/summarize"),
+    ADD_SESSION_NOTE("POST", "/v1/workspaces/{id}/agent/sessions/{sid}/notes"),
     LIST_MESSAGES("GET", "/v1/workspaces/{id}/sessions/{sid}/messages"),
     GET_AGENT("GET", "/v1/workspaces/{id}/agent"),
     SEND_PROMPT("POST", "/v1/workspaces/{id}/agent"),
@@ -218,6 +222,32 @@ public class CrushApi(
 
     public suspend fun deleteSession(workspaceId: String, sessionId: String) {
         call(Route.DELETE_SESSION, mapOf("id" to workspaceId, "sid" to sessionId))
+    }
+
+    /** Renames the session: the server takes the whole session back, so the current one is fetched and sent with the new [title]. */
+    public suspend fun renameSession(workspaceId: String, sessionId: String, title: String): Session =
+        call(
+            Route.UPDATE_SESSION, mapOf("id" to workspaceId, "sid" to sessionId),
+            body = json.encodeToString(Session.serializer(), getSession(workspaceId, sessionId).copy(title = title)),
+            serializer = Session.serializer(),
+        )
+
+    /** Turns on auto-approve for the session's permission prompts (there is no way back through the API). */
+    public suspend fun autoApproveSession(workspaceId: String, sessionId: String) {
+        call(Route.AUTO_APPROVE_SESSION, mapOf("id" to workspaceId, "sid" to sessionId))
+    }
+
+    /** Summarizes the session (compacts its context). */
+    public suspend fun summarizeSession(workspaceId: String, sessionId: String) {
+        call(Route.SUMMARIZE_SESSION, mapOf("id" to workspaceId, "sid" to sessionId))
+    }
+
+    /** Leaves a note the agent reads with the session's next prompt; it starts no run. */
+    public suspend fun addSessionNote(workspaceId: String, sessionId: String, text: String) {
+        call(
+            Route.ADD_SESSION_NOTE, mapOf("id" to workspaceId, "sid" to sessionId),
+            body = buildJsonObject { put("text", text) }.toString(),
+        )
     }
 
     public suspend fun listMessages(workspaceId: String, sessionId: String): List<Message> =
