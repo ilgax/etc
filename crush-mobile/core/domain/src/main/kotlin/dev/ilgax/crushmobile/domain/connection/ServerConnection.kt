@@ -278,7 +278,7 @@ public class ServerConnection(
 
     /** Non-suspending best-effort close (SSH teardown is blocking I/O, so it runs on its own thread). */
     override fun close() {
-        Thread { runBlocking { disconnect() } }.apply { isDaemon = true }.start()
+        Thread { runCatching { runBlocking { disconnect() } } }.apply { isDaemon = true }.start()
     }
 
     public companion object {
