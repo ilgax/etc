@@ -35,7 +35,7 @@ public interface ConfigBackend {
  * Reads and writes Crush config for the settings screens (D39-D41): validates against the schema
  * before sending, writes at the chosen [scope], refetches, and keeps Crush's error text for the UI.
  */
-public class SettingsController(private val backend: ConfigBackend) {
+public class SettingsController(private val backend: ConfigBackend, private val files: ConfigFileSource? = null) {
     private val _scope = MutableStateFlow(ConfigScope.Global)
     public val scope: StateFlow<ConfigScope> = _scope.asStateFlow()
     public fun setScope(s: ConfigScope) { _scope.value = s }
@@ -47,6 +47,36 @@ public class SettingsController(private val backend: ConfigBackend) {
     public fun clearError() { _error.value = null }
 
     public val config: StateFlow<JsonElement?> get() = backend.config
+
+    private val _scopeConfigs = MutableStateFlow<Map<ConfigScope, JsonObject>>(emptyMap())
+
+    /** What each scope's own file holds (D43); empty until [reloadScopes] has succeeded. */
+    public val scopeConfigs: StateFlow<Map<ConfigScope, JsonObject>> = _scopeConfigs.asStateFlow()
+
+    /** False when the global file was located through the login shell, not the running server. */
+    public val globalVerified: Boolean get() = files?.globalVerified ?: true
+
+    /** Reads both scope files again (after a write, and when a screen opens). Failures leave the last copy. */
+    public suspend fun reloadScopes() {
+        val f = files ?: return
+        try {
+            _scopeConfigs.value = ConfigScope.entries.associateWith { f.read(it) }
+        } catch (e: IOException) {
+            // origins stay as they were; the merged config is still right
+        }
+    }
+
+    /** The value at [template] in [scope]'s own file only; null when that file does not set it. */
+    public fun scopeValue(scope: ConfigScope, template: String, vararg keys: String): JsonElement? =
+        valueAt(_scopeConfigs.value[scope], template, keys.toList())
+
+    /** Which file sets [template]: Project wins over Global; null when neither does (the default applies) or the files are unknown. */
+    public fun origin(template: String, vararg keys: String): ConfigScope? =
+        listOf(ConfigScope.Project, ConfigScope.Global).firstOrNull { scopeValue(it, template, *keys) != null }
+
+    /** The value shown for the selected scope: its own file's, else the merged one. */
+    public fun ownValue(template: String, vararg keys: String): JsonElement? =
+        if (_scopeConfigs.value.isEmpty()) value(template, *keys) else scopeValue(_scope.value, template, *keys)
 
     /** The merged value at [template] with `*` bound to [keys]; null when unset. */
     public fun value(template: String, vararg keys: String): JsonElement? =
@@ -80,6 +110,7 @@ public class SettingsController(private val backend: ConfigBackend) {
     private suspend fun write(restart: Restart, block: suspend () -> Unit): Boolean = try {
         block()
         backend.refresh()
+        reloadScopes()
         _error.value = null
         if (restart != Restart.None && restart != Restart.TuiOnly) pending.value = pending.value + restart
         true

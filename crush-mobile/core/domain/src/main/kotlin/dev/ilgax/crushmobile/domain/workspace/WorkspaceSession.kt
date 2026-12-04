@@ -8,6 +8,7 @@ import dev.ilgax.crushmobile.api.model.Session
 import dev.ilgax.crushmobile.api.model.Workspace
 import dev.ilgax.crushmobile.domain.chat.ChatController
 import dev.ilgax.crushmobile.domain.settings.ConfigBackend
+import dev.ilgax.crushmobile.domain.settings.ConfigFileSource
 import dev.ilgax.crushmobile.domain.settings.ConfigScope
 import dev.ilgax.crushmobile.domain.settings.SettingsController
 import dev.ilgax.crushmobile.theme.CrushPalette
@@ -32,6 +33,7 @@ public class WorkspaceSession internal constructor(
     public val connection: WorkspaceConnection,
     private val api: CrushApi,
     private val scope: CoroutineScope,
+    files: ((WorkspaceSession) -> ConfigFileSource)? = null,
 ) {
     public val path: String get() = connection.path
     public val workspace: StateFlow<Workspace?> get() = connection.workspace
@@ -87,7 +89,7 @@ public class WorkspaceSession internal constructor(
             connection.withWorkspace { api.removeConfigField(it, scope.wire, key) }
         }
         override suspend fun refresh() = refreshConfig()
-    })
+    }, files?.invoke(this))
 
     private val _sessions = MutableStateFlow<List<Session>>(emptyList())
 
@@ -111,6 +113,7 @@ public class WorkspaceSession internal constructor(
     internal suspend fun afterOpen() {
         _config.value = connection.workspace.value?.config
         runCatching { refreshConfig() }
+        runCatching { settings.reloadScopes() }
         runCatching { refreshSessions() }
     }
 
