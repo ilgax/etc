@@ -2,6 +2,9 @@ package dev.ilgax.crushmobile.api
 
 import dev.ilgax.crushmobile.api.model.AgentInfo
 import dev.ilgax.crushmobile.api.model.AgentMessage
+import dev.ilgax.crushmobile.api.model.AgentSession
+import dev.ilgax.crushmobile.api.model.AgentSetSessionModelRequest
+import dev.ilgax.crushmobile.api.model.LSPDiagnosticCounts
 import dev.ilgax.crushmobile.api.model.Message
 import dev.ilgax.crushmobile.api.model.PermissionGrant
 import dev.ilgax.crushmobile.api.model.PermissionGrantResponse
@@ -9,6 +12,7 @@ import dev.ilgax.crushmobile.api.model.PermissionRequest
 import dev.ilgax.crushmobile.api.model.QuestionAnswer
 import dev.ilgax.crushmobile.api.model.QuestionAnswerResponse
 import dev.ilgax.crushmobile.api.model.QuestionCancel
+import dev.ilgax.crushmobile.api.model.SelectedModel
 import dev.ilgax.crushmobile.api.model.Session
 import dev.ilgax.crushmobile.api.model.VersionInfo
 import dev.ilgax.crushmobile.api.model.Workspace
@@ -16,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -40,7 +45,7 @@ import kotlin.coroutines.resumeWithException
 
 /**
  * Every REST route [CrushApi] uses. The templates are the apigen routes in
- * `internal/server/endpoints.go` (v0.104.0); a test checks them against the
+ * `internal/server/endpoints.go` (v0.105.0); a test checks them against the
  * server's OpenAPI document.
  */
 public enum class Route(public val method: String, public val template: String) {
@@ -60,7 +65,11 @@ public enum class Route(public val method: String, public val template: String) 
     GET_AGENT("GET", "/v1/workspaces/{id}/agent"),
     SEND_PROMPT("POST", "/v1/workspaces/{id}/agent"),
     INIT_AGENT("POST", "/v1/workspaces/{id}/agent/init"),
+    GET_AGENT_SESSION("GET", "/v1/workspaces/{id}/agent/sessions/{sid}"),
     CANCEL_RUN("POST", "/v1/workspaces/{id}/agent/sessions/{sid}/cancel"),
+    RUNNING_JOBS("GET", "/v1/workspaces/{id}/agent/sessions/{sid}/jobs/running"),
+    SET_SESSION_MODEL("POST", "/v1/workspaces/{id}/agent/sessions/{sid}/model"),
+    LSP_DIAGNOSTIC_COUNTS("GET", "/v1/workspaces/{id}/lsps/{lsp}/diagnostic-counts"),
     GRANT_PERMISSION("POST", "/v1/workspaces/{id}/permissions/grant"),
     ANSWER_QUESTIONS("POST", "/v1/workspaces/{id}/questions/answer"),
     CANCEL_QUESTIONS("POST", "/v1/workspaces/{id}/questions/cancel"),
@@ -172,9 +181,17 @@ public class CrushApi(
     public suspend fun getAgent(workspaceId: String): AgentInfo =
         call(Route.GET_AGENT, mapOf("id" to workspaceId), serializer = AgentInfo.serializer())
 
-    /** Sets the agent up after configuring a provider through the API. */
-    public suspend fun initAgent(workspaceId: String) {
-        call(Route.INIT_AGENT, mapOf("id" to workspaceId))
+    /**
+     * Sets the agent up. Since v0.105.0 the server no longer builds it when the
+     * workspace opens (`is_ready` stays false), so call this once per workspace,
+     * and again after configuring a provider through the API. [interactive]
+     * only matters for the call that creates the agent; later calls keep it.
+     */
+    public suspend fun initAgent(workspaceId: String, interactive: Boolean = false) {
+        call(
+            Route.INIT_AGENT, mapOf("id" to workspaceId),
+            body = buildJsonObject { put("interactive", interactive) }.toString(),
+        )
     }
 
     /**
@@ -195,6 +212,39 @@ public class CrushApi(
     public suspend fun cancelRun(workspaceId: String, sessionId: String) {
         call(Route.CANCEL_RUN, mapOf("id" to workspaceId, "sid" to sessionId))
     }
+
+    /** The session with its busy flag and the model it runs on (`model` / `modelCfg`, v0.105.0+). */
+    public suspend fun getAgentSession(workspaceId: String, sessionId: String): AgentSession =
+        call(Route.GET_AGENT_SESSION, mapOf("id" to workspaceId, "sid" to sessionId), serializer = AgentSession.serializer())
+
+    /**
+     * Number of background shells running for the session's tree (the server
+     * answers a bare JSON number, 0 on a fresh session).
+     */
+    public suspend fun runningJobs(workspaceId: String, sessionId: String): Int =
+        call(Route.RUNNING_JOBS, mapOf("id" to workspaceId, "sid" to sessionId), serializer = Int.serializer())
+
+    /**
+     * Pins the session to [model] from its next turn on; the workspace default is untouched.
+     * The server builds the selection first, so an unknown provider/model fails (500).
+     */
+    public suspend fun setSessionModel(workspaceId: String, sessionId: String, model: SelectedModel) {
+        val req = AgentSetSessionModelRequest(model = json.encodeToJsonElement(SelectedModel.serializer(), model))
+        call(
+            Route.SET_SESSION_MODEL, mapOf("id" to workspaceId, "sid" to sessionId),
+            body = json.encodeToString(AgentSetSessionModelRequest.serializer(), req),
+        )
+    }
+
+    // ---- LSP ------------------------------------------------------------
+
+    /**
+     * Diagnostic counts by severity for the LSP client named [lsp]. An unknown
+     * name answers 404, which surfaces as [WorkspaceNotFoundException] too (the
+     * message says "LSP client not found"); do not treat it as "workspace gone".
+     */
+    public suspend fun lspDiagnosticCounts(workspaceId: String, lsp: String): LSPDiagnosticCounts =
+        call(Route.LSP_DIAGNOSTIC_COUNTS, mapOf("id" to workspaceId, "lsp" to lsp), serializer = LSPDiagnosticCounts.serializer())
 
     // ---- permissions & questions ---------------------------------------
 

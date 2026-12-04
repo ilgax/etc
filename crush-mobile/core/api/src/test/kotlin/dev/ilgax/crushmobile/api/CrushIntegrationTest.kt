@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
-/** Talks to a real crush v0.104.0 over a unix socket (skipped without CRUSH_BIN). */
+/** Talks to a real crush v0.105.0 over a unix socket (skipped without CRUSH_BIN). */
 class CrushIntegrationTest {
     private var server: TestCrushServer? = null
     private val scope = testScope()
@@ -27,7 +27,7 @@ class CrushIntegrationTest {
     fun `version and health`() = runBlocking {
         val s = newServer()
         val api = s.api()
-        assertEquals("v0.104.0", api.version().version)
+        assertEquals("v0.105.0", api.version().version)
         api.health()
     }
 
@@ -108,5 +108,22 @@ class CrushIntegrationTest {
         assertNotEquals(first.id, second.id)
         assertTrue(s.api().listSessions(second.id).any { it.id == session.id })
         conn.close()
+    }
+
+    @Test
+    fun `running jobs and lsp diagnostic counts on a fresh workspace`() = runBlocking {
+        val s = newServer()
+        val api = s.api()
+        val ws = api.createWorkspace(s.project.toString(), java.util.UUID.randomUUID().toString())
+        val session = api.createSession(ws.id, "jobs")
+        // v0.105.0 answers a bare JSON number (not a list): 0 background shells.
+        assertEquals(0, api.runningJobs(ws.id, session.id))
+        // An LSP that is not configured/started is a 404 "LSP client not found",
+        // which CrushApi maps to WorkspaceNotFoundException like every 404.
+        val ex = assertThrows<WorkspaceNotFoundException> { runBlocking { api.lspDiagnosticCounts(ws.id, "gopls") } }
+        assertEquals(404, ex.status)
+        assertTrue(ex.message!!.contains("LSP client not found"), ex.message)
+        // Unknown workspace is also 404.
+        assertThrows<WorkspaceNotFoundException> { runBlocking { api.runningJobs("does-not-exist", session.id) } }
     }
 }
