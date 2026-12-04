@@ -1,0 +1,1637 @@
+From 71295a39ebedf023cc2e2458e22e059435f93fad Mon Sep 17 00:00:00 2001
+From: Ilgax <ilgax@ilgax.dev>
+Date: Fri, 4 Dec 2026 14:27:21 +0000
+Subject: [PATCH] feat(server): let clients resume the event stream
+
+A client whose event stream dropped had to refetch everything, because the
+server forgot what it sent. Over mobile networks that is every few minutes.
+
+Number the events of a workspace and keep the last 1024 of them (newer
+updates of a message replace older ones). Events are written with an
+"id: <epoch>-<n>" line, and a client that connects with Last-Event-ID, or
+the last_event_id query parameter, is sent the events it missed before the
+live ones. The buffer snapshot and the live subscription are taken under one
+lock, so nothing is skipped or sent twice.
+
+When the events are gone, or the ID comes from another run of the log, the
+client gets a single resync_required event and refetches. Replay follows the
+same session scoping as live events, never fails open for a client that has
+not reported a session, and skips prompts that were resolved in the
+meantime. CRUSH_SERVER_REPLAY_BUFFER sets the buffer size, and 0 turns
+replay off.
+---
+ docs/server/01-index.md              |   1 +
+ docs/server/02-api.md                |  51 +++-
+ internal/backend/backend.go          |  30 +++
+ internal/backend/eventlog.go         | 351 ++++++++++++++++++++++++
+ internal/backend/eventlog_test.go    | 356 ++++++++++++++++++++++++
+ internal/backend/events.go           |  16 ++
+ internal/backend/testing.go          |  14 +
+ internal/client/proto.go             |   7 +
+ internal/client/proto_test.go        |  26 ++
+ internal/proto/resync.go             |  12 +
+ internal/pubsub/events.go            |   1 +
+ internal/server/events.go            |  26 ++
+ internal/server/proto.go             |  58 +++-
+ internal/server/sse_overflow_test.go |   6 +
+ internal/server/sse_replay_test.go   | 388 +++++++++++++++++++++++++++
+ internal/server/theme.go             |   4 +-
+ 16 files changed, 1332 insertions(+), 15 deletions(-)
+ create mode 100644 internal/backend/eventlog.go
+ create mode 100644 internal/backend/eventlog_test.go
+ create mode 100644 internal/proto/resync.go
+ create mode 100644 internal/server/sse_replay_test.go
+
+diff --git a/docs/server/01-index.md b/docs/server/01-index.md
+index a5d71825..128cb32a 100644
+--- a/docs/server/01-index.md
++++ b/docs/server/01-index.md
+@@ -320,6 +320,7 @@ workspace keeps the settings it was opened with. See
+ | `CRUSH_SERVER_READY_TIMEOUT` | `2m`, or `10s`   | client  | How long a client waits for a server: `2m` for one it just started, `10s` for one already running. Takes a duration like `30s` or `2m`. |
+ | `CRUSH_SERVER_IDLE_TIMEOUT`  | `60`             | server  | Seconds the server stays up after its last workspace closes. `0` means exit right away.                                                 |
+ | `CRUSH_SERVER_DETACH_GRACE`  | `10`             | server  | Seconds the server waits for a client that dropped off to come back. `0` means don't wait.                                              |
++| `CRUSH_SERVER_REPLAY_BUFFER` | `1024`           | server  | How many events of each workspace the server keeps for clients that reconnect. `0` means keep none.                                     |
+ | `CRUSH_DATA_DIR`             | `.crush`         | server  | Where project data goes when the client doesn't pass `--data-dir`.                                                                      |
+ | `CRUSH_SKIP_DATADIR_LOCK`    | off              | server  | Turns off the project lock file. Only for filesystems that don't support file locks.                                                    |
+ | `CRUSH_CACHE_DIR`            | `~/.cache/crush` | both    | Where the server folders go. See [Files](#files).                                                                                       |
+diff --git a/docs/server/02-api.md b/docs/server/02-api.md
+index 652c72a4..b95fb3cb 100644
+--- a/docs/server/02-api.md
++++ b/docs/server/02-api.md
+@@ -180,9 +180,10 @@ want closed.
+ 
+ ## Events
+ 
+-The event stream uses Server-Sent Events. Each event is a single `data:` line
+-followed by a blank line. The server sends no `event:` or `id:` lines and no
+-keepalives, so a quiet workspace sends nothing at all.
++The event stream uses Server-Sent Events. Each event is a `data:` line followed
++by a blank line, with an `id:` line before it for events you can resume from
++(see [When you connect](#when-you-connect)). The server sends no `event:` lines
++and no keepalives, so a quiet workspace sends nothing at all.
+ 
+ This is what the server sent when a session was created:
+ 
+@@ -224,6 +225,7 @@ returns. A `session` event, for example, carries the same object as
+ | `client_session`               | A client switched to another session.                                                                    |
+ | `host_theme`                   | A host application set or cleared the theme. See [Theme](#theme).                                        |
+ | `update_available`             | A newer version of Crush is out.                                                                         |
++| `resync_required`              | You asked to resume the stream, but the server can't. See [When you connect](#when-you-connect).         |
+ 
+ A `message` event always carries the whole message, not just what changed. While
+ the agent is writing, you'll get one `created` event and then a stream of
+@@ -236,9 +238,46 @@ message has a `role` (`user`, `assistant`, `tool`, or `system`) and a list of
+ 
+ Right after you connect, the server sends the current theme, if a host has set
+ one, and a `client_session` event for each client that's looking at a session.
+-Nothing else is replayed, and events from while you were away are gone for good.
+-So after a reconnect, fetch whatever you show again, like the session list or
+-the messages in the open session.
++These have no `id:` line, and you get them again every time you connect.
++
++Every other event has one, like `id: 3f9a1c0e52b7-1042`. The part before the dash
++names the run of the workspace's event log, and the number after it goes up with
++every event. The server remembers the last 1024 events of a workspace, and keeps
++only the newest update of each message. `CRUSH_SERVER_REPLAY_BUFFER` changes the
++number of events, and `0` keeps none (see [Options](/server/index#options)).
++
++If your stream drops, connect again and say where you left off, with the ID of
++the last event you got. Send it as a `Last-Event-ID` header, which is what
++`EventSource` does by itself, or as a `last_event_id` query parameter for
++clients that can't set headers. The header wins if you send both.
++
++```bash
++curl --unix-socket "$sock" -N -H "Last-Event-ID: 3f9a1c0e52b7-1042" \
++  "http://crush/v1/workspaces/$ws/events?client_id=$client_id"
++```
++
++The server sends the events you missed, oldest first, and then carries on with
++live ones. Nothing is skipped or sent twice. Replayed events follow the rules in
++[Prompts and sessions](#prompts-and-sessions) for the session you're looking at
++now, and a prompt that was answered while you were away isn't sent at all. If
++you haven't told the server which session you're looking at, you get no
++permission requests or questions in the replay. Live `tool_progress` output isn't
++replayed.
++
++When the server can't pick up where you left off, it sends one event first, with
++no `id:` line, and then goes on with live events:
++
++```json
++data: {"type":"resync_required","payload":{"reason":"too_old"}}
++```
++
++The `reason` is `too_old` when the events you missed have fallen out of the
++buffer, or `unknown_id` when the ID isn't one this workspace gave out. That
++happens after the server restarted, or when the workspace was closed and opened
++again, and the ID may be one you made up. Either way, fetch whatever you show
++again, like the session list or the messages in the open session, and keep the
++live events that follow. A connection with no `Last-Event-ID` gets no replay and
++no `resync_required`, so a new client should fetch its state when it starts.
+ 
+ ### Prompts and sessions
+ 
+diff --git a/internal/backend/backend.go b/internal/backend/backend.go
+index edcdae32..52733b69 100644
+--- a/internal/backend/backend.go
++++ b/internal/backend/backend.go
+@@ -168,6 +168,9 @@ type Backend struct {
+ 	createGrace time.Duration
+ 	lingerDelay time.Duration
+ 	detachGrace time.Duration
++	// replaySize is how many events a workspace keeps for streams that
++	// reconnect; see [DefaultEventReplaySize].
++	replaySize int
+ }
+ 
+ // clientState tracks one client's claim on a workspace.
+@@ -261,6 +264,11 @@ type Workspace struct {
+ 	sessions     *pubsub.Broker[proto.ClientSession]
+ 	sessionsOnce sync.Once
+ 
++	// events numbers and buffers the workspace's events for the event
++	// streams; see [eventLog]. It is created by the first stream.
++	events       *eventLog
++	eventLogOnce sync.Once
++
+ 	// themeMu guards hostTheme. It is held only briefly (no IO) and never
+ 	// together with clientsMu.
+ 	themeMu sync.Mutex
+@@ -342,6 +350,7 @@ func New(ctx context.Context, cfg *config.ConfigStore, shutdownFn ShutdownFunc)
+ 		createGrace:  DefaultCreateGrace,
+ 		lingerDelay:  idleShutdownDelayFromEnv(),
+ 		detachGrace:  durationFromEnv("CRUSH_SERVER_DETACH_GRACE", DefaultDetachGrace),
++		replaySize:   countFromEnv("CRUSH_SERVER_REPLAY_BUFFER", DefaultEventReplaySize),
+ 		idleShutdown: true,
+ 		autoClose:    true,
+ 	}
+@@ -368,6 +377,27 @@ func durationFromEnv(name string, def time.Duration) time.Duration {
+ 	return def
+ }
+ 
++// countFromEnv reads a non-negative whole number from the named
++// environment variable, falling back to def when it is unset or
++// unparseable. Zero is accepted.
++func countFromEnv(name string, def int) int {
++	if v := os.Getenv(name); v != "" {
++		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
++			return n
++		}
++	}
++	return def
++}
++
++// SetEventReplaySize overrides how many events a workspace keeps for
++// streams that reconnect. It applies to workspaces whose event log does not
++// exist yet. Intended for tests.
++func (b *Backend) SetEventReplaySize(n int) {
++	b.mu.Lock()
++	defer b.mu.Unlock()
++	b.replaySize = max(n, 0)
++}
++
+ // SetCreateGrace overrides the create-grace window. Intended for tests
+ // that need short timeouts.
+ func (b *Backend) SetCreateGrace(d time.Duration) {
+diff --git a/internal/backend/eventlog.go b/internal/backend/eventlog.go
+new file mode 100644
+index 00000000..06ee04e9
+--- /dev/null
++++ b/internal/backend/eventlog.go
+@@ -0,0 +1,351 @@
++package backend
++
++import (
++	"context"
++	"crypto/rand"
++	"encoding/hex"
++	"fmt"
++	"log/slog"
++	"strconv"
++	"strings"
++	"sync"
++
++	tea "charm.land/bubbletea/v2"
++
++	"github.com/charmbracelet/crush/internal/agent/tools"
++	"github.com/charmbracelet/crush/internal/message"
++	"github.com/charmbracelet/crush/internal/permission"
++	"github.com/charmbracelet/crush/internal/pinentry"
++	"github.com/charmbracelet/crush/internal/pubsub"
++	"github.com/charmbracelet/crush/internal/question"
++	"github.com/charmbracelet/crush/internal/sshaskpass"
++)
++
++// DefaultEventReplaySize is how many events a workspace keeps for clients
++// that reconnect to its event stream. Message updates for the same message
++// replace each other, so the buffer holds roughly the last thousand
++// distinct things that happened rather than the last thousand streamed
++// tokens. Overridable via CRUSH_SERVER_REPLAY_BUFFER (events; 0 keeps
++// nothing, so every reconnect has to refetch).
++const DefaultEventReplaySize = 1024
++
++// Reasons a reconnecting client has to refetch instead of resuming.
++const (
++	// ResyncTooOld means the events the client missed are no longer
++	// buffered.
++	ResyncTooOld = "too_old"
++	// ResyncUnknownID means the ID is not one this workspace handed out:
++	// it came from another server run, or is malformed.
++	ResyncUnknownID = "unknown_id"
++)
++
++// LoggedEvent is a workspace event with the ID it was given on the way
++// into the event log. The IDs of one workspace increase in the order the
++// events were published.
++type LoggedEvent struct {
++	// ID is "<epoch>-<n>", as written to the stream's id: field.
++	ID  string
++	Msg tea.Msg
++}
++
++// EventStream is what a client of the event stream receives: the events it
++// missed, then the live ones.
++type EventStream struct {
++	// Resync is empty when the stream resumes where the client left off
++	// (or the client did not ask to resume). Otherwise it names why the
++	// client must refetch its state, and Replay is empty.
++	Resync string
++	// Replay holds the buffered events published after the client's last
++	// event, oldest first. They are not filtered for the client.
++	Replay []LoggedEvent
++	// Events carries every event published after the ones in Replay. It
++	// closes when the workspace goes away or the log is reset.
++	Events <-chan pubsub.Event[LoggedEvent]
++	// Overflow closes the first time an event is dropped for this
++	// subscriber because it fell behind.
++	Overflow <-chan struct{}
++}
++
++// eventLog numbers the events of a workspace, keeps the most recent ones,
++// and fans them out to the event streams. One goroutine records events in
++// the order it receives them, and recording and subscribing share a lock:
++// a subscription takes its snapshot of the buffer and registers for live
++// events in one step, so an event is either in the snapshot or delivered
++// live, never both and never neither.
++type eventLog struct {
++	size int
++	// subscribe opens a subscription to the workspace's events.
++	subscribe func(context.Context) (<-chan pubsub.Event[tea.Msg], <-chan struct{})
++
++	mu    sync.Mutex
++	epoch string
++	// last is the number of the latest event, 0 before the first.
++	last uint64
++	// evicted is the number of the newest event that left the buffer
++	// because it was full. A client that has seen at least that much
++	// missed nothing the buffer no longer holds. Events replaced by a
++	// newer one do not count: the newer one is still there.
++	evicted uint64
++	entries []*logEntry // Oldest first.
++	// held counts the entries that are not replaced.
++	held   int
++	byKey  map[string]*logEntry
++	broker *pubsub.Broker[LoggedEvent]
++}
++
++type logEntry struct {
++	id  uint64
++	msg tea.Msg
++	// key is the coalescing key, or "".
++	key      string
++	prompt   promptRef
++	replaced bool
++}
++
++// promptRef ties the events of one interactive prompt together: the
++// request that opens it and the notification that resolves it.
++type promptRef struct {
++	key     string
++	resolve bool
++}
++
++func newEventLog(size int, subscribe func(context.Context) (<-chan pubsub.Event[tea.Msg], <-chan struct{})) *eventLog {
++	l := &eventLog{
++		size:      max(size, 0),
++		subscribe: subscribe,
++		byKey:     make(map[string]*logEntry),
++		epoch:     newEpoch(),
++		broker:    pubsub.NewBroker[LoggedEvent](),
++	}
++	// Subscribe before returning so that nothing published from now on is
++	// missed while the goroutine starts.
++	ctx, cancel := context.WithCancel(context.Background())
++	events, overflow := subscribe(ctx)
++	go func() {
++		defer cancel()
++		l.run(ctx, events, overflow)
++	}()
++	return l
++}
++
++func newEpoch() string {
++	var b [6]byte
++	if _, err := rand.Read(b[:]); err != nil {
++		// Never expected; a constant epoch would only make a stale ID
++		// from another run look valid, so fail loudly.
++		panic(fmt.Errorf("generating event epoch: %w", err))
++	}
++	return hex.EncodeToString(b[:])
++}
++
++// run records the workspace's events until its subscription ends. If the
++// log itself falls behind, events were lost for everyone, so it starts a
++// new epoch: every stream ends and every client that comes back refetches.
++func (l *eventLog) run(ctx context.Context, events <-chan pubsub.Event[tea.Msg], overflow <-chan struct{}) {
++	for {
++		select {
++		case ev, ok := <-events:
++			if !ok {
++				l.mu.Lock()
++				broker := l.broker
++				l.mu.Unlock()
++				broker.Shutdown()
++				return
++			}
++			l.record(ctx, ev)
++		case <-overflow:
++			slog.Error("Event log fell behind; starting a new epoch")
++			l.reset()
++			events, overflow = l.subscribe(ctx)
++		}
++	}
++}
++
++// reset forgets every buffered event and ends the streams that are
++// attached, so that all clients refetch when they come back.
++func (l *eventLog) reset() {
++	l.mu.Lock()
++	old := l.broker
++	l.broker = pubsub.NewBroker[LoggedEvent]()
++	l.epoch = newEpoch()
++	l.last, l.evicted, l.held = 0, 0, 0
++	l.entries = nil
++	l.byKey = make(map[string]*logEntry)
++	l.mu.Unlock()
++	old.Shutdown()
++}
++
++// record numbers ev, buffers it and delivers it to the attached streams.
++func (l *eventLog) record(ctx context.Context, ev pubsub.Event[tea.Msg]) {
++	l.mu.Lock()
++	defer l.mu.Unlock()
++
++	l.last++
++	e := &logEntry{id: l.last, msg: ev.Payload}
++	if retain(ev.Payload) {
++		e.key = coalesceKey(ev.Payload)
++		e.prompt = promptOf(ev.Payload)
++		l.add(e)
++	}
++
++	logged := LoggedEvent{ID: l.format(e.id), Msg: ev.Payload}
++	if ev.MustDeliver {
++		l.broker.PublishMustDeliver(ctx, pubsub.UpdatedEvent, logged)
++	} else {
++		l.broker.Publish(pubsub.UpdatedEvent, logged)
++	}
++}
++
++// add buffers e, replacing an older entry for the same thing and
++// dropping the oldest entries beyond the size limit. It is called with
++// mu held.
++func (l *eventLog) add(e *logEntry) {
++	if l.size == 0 {
++		l.evicted = e.id
++		return
++	}
++	if e.key != "" {
++		if old := l.byKey[e.key]; old != nil {
++			old.replaced = true
++			old.msg = nil
++			l.held--
++		}
++		l.byKey[e.key] = e
++	}
++	l.entries = append(l.entries, e)
++	l.held++
++	for len(l.entries) > 0 && (l.held > l.size || l.entries[0].replaced) {
++		oldest := l.entries[0]
++		l.entries[0] = nil
++		l.entries = l.entries[1:]
++		if oldest.replaced {
++			continue
++		}
++		l.held--
++		l.evicted = max(l.evicted, oldest.id)
++		if oldest.key != "" && l.byKey[oldest.key] == oldest {
++			delete(l.byKey, oldest.key)
++		}
++	}
++	// Reslicing keeps the dropped prefix alive; copy once it dominates.
++	if cap(l.entries) > 64 && len(l.entries) < cap(l.entries)/4 {
++		l.entries = append([]*logEntry(nil), l.entries...)
++	}
++}
++
++func (l *eventLog) format(id uint64) string {
++	return l.epoch + "-" + strconv.FormatUint(id, 10)
++}
++
++// open attaches a stream. lastID is the ID of the last event the client
++// saw, or "" for a client that is not resuming.
++func (l *eventLog) open(ctx context.Context, lastID string) *EventStream {
++	l.mu.Lock()
++	defer l.mu.Unlock()
++
++	s := &EventStream{}
++	if lastID != "" {
++		s.Replay, s.Resync = l.since(lastID)
++	}
++	s.Events, s.Overflow = l.broker.SubscribeWithOverflow(ctx)
++	return s
++}
++
++// since returns the buffered events after lastID, or the reason they
++// cannot be given. It is called with mu held.
++func (l *eventLog) since(lastID string) ([]LoggedEvent, string) {
++	epoch, num, ok := strings.Cut(lastID, "-")
++	n, err := strconv.ParseUint(num, 10, 64)
++	if !ok || err != nil || epoch != l.epoch || n > l.last {
++		return nil, ResyncUnknownID
++	}
++	if n < l.evicted {
++		return nil, ResyncTooOld
++	}
++
++	var window []*logEntry
++	for _, e := range l.entries {
++		if e.id > n && !e.replaced {
++			window = append(window, e)
++		}
++	}
++
++	// A prompt that was opened and resolved within the window needs
++	// neither event: the client never saw it open and has nothing to
++	// dismiss. A prompt that is still open is replayed. A resolution
++	// whose request the client already saw is replayed so that it can
++	// dismiss it.
++	opened := make(map[string]bool)
++	for _, e := range window {
++		if e.prompt.key != "" && !e.prompt.resolve {
++			opened[e.prompt.key] = true
++		}
++	}
++	resolved := make(map[string]bool)
++	for _, e := range window {
++		if e.prompt.resolve && opened[e.prompt.key] {
++			resolved[e.prompt.key] = true
++		}
++	}
++
++	out := make([]LoggedEvent, 0, len(window))
++	for _, e := range window {
++		if e.prompt.key != "" && resolved[e.prompt.key] {
++			continue
++		}
++		out = append(out, LoggedEvent{ID: l.format(e.id), Msg: e.msg})
++	}
++	return out, ""
++}
++
++// retain reports whether a missed event is worth replaying. Live tool
++// progress is a moving picture of a call in flight; its result arrives as
++// a message.
++func retain(msg tea.Msg) bool {
++	_, progress := msg.(pubsub.Event[tools.ToolProgress])
++	return !progress
++}
++
++// coalesceKey returns the key under which a newer event replaces an older
++// one in the buffer, like it does for a slow subscriber, or "".
++func coalesceKey(msg tea.Msg) string {
++	if e, ok := msg.(pubsub.Event[message.Message]); ok {
++		if k := message.CoalesceKey(e); k != "" {
++			return "msg:" + k
++		}
++	}
++	return ""
++}
++
++// promptOf identifies the interactive prompt an event belongs to.
++func promptOf(msg tea.Msg) promptRef {
++	switch e := msg.(type) {
++	case pubsub.Event[permission.PermissionRequest]:
++		return promptRef{key: "perm:" + e.Payload.SessionID + "/" + e.Payload.ToolCallID}
++	case pubsub.Event[permission.PermissionNotification]:
++		return promptRef{key: "perm:" + e.Payload.SessionID + "/" + e.Payload.ToolCallID, resolve: true}
++	case pubsub.Event[question.Request]:
++		return promptRef{key: "question:" + e.Payload.ID}
++	case pubsub.Event[question.Notification]:
++		return promptRef{key: "question:" + e.Payload.BatchID, resolve: true}
++	case pubsub.Event[pinentry.PromptRequest]:
++		return promptRef{key: "pinentry:" + e.Payload.ID}
++	case pubsub.Event[pinentry.Notification]:
++		return promptRef{key: "pinentry:" + e.Payload.RequestID, resolve: true}
++	case pubsub.Event[sshaskpass.PromptRequest]:
++		return promptRef{key: "ssh:" + e.Payload.ID}
++	case pubsub.Event[sshaskpass.Notification]:
++		return promptRef{key: "ssh:" + e.Payload.RequestID, resolve: true}
++	}
++	return promptRef{}
++}
++
++// eventLog returns the workspace's event log, creating it on first use.
++// Events published before that are not in it, which is fine: nobody could
++// have seen them on a stream, so nobody asks to resume after them.
++func (ws *Workspace) eventLog(size int) *eventLog {
++	ws.eventLogOnce.Do(func() {
++		ws.events = newEventLog(size, ws.EventsWithOverflow)
++	})
++	return ws.events
++}
+diff --git a/internal/backend/eventlog_test.go b/internal/backend/eventlog_test.go
+new file mode 100644
+index 00000000..891bb437
+--- /dev/null
++++ b/internal/backend/eventlog_test.go
+@@ -0,0 +1,356 @@
++package backend
++
++import (
++	"context"
++	"fmt"
++	"sync"
++	"testing"
++	"time"
++
++	tea "charm.land/bubbletea/v2"
++	"github.com/stretchr/testify/require"
++
++	"github.com/charmbracelet/crush/internal/agent/tools"
++	"github.com/charmbracelet/crush/internal/message"
++	"github.com/charmbracelet/crush/internal/permission"
++	"github.com/charmbracelet/crush/internal/pubsub"
++	"github.com/charmbracelet/crush/internal/question"
++)
++
++// logFixture is an event log fed by a broker the test publishes on, like
++// the app's event broker feeds a workspace's log.
++type logFixture struct {
++	broker *pubsub.Broker[tea.Msg]
++	log    *eventLog
++}
++
++func newLogFixture(t *testing.T, size int) *logFixture {
++	t.Helper()
++	b := pubsub.NewBroker[tea.Msg]()
++	t.Cleanup(b.Shutdown)
++	return &logFixture{broker: b, log: newEventLog(size, b.SubscribeWithOverflow)}
++}
++
++func (f *logFixture) publish(msg tea.Msg) {
++	f.broker.Publish(pubsub.UpdatedEvent, msg)
++}
++
++// waitRecorded blocks until the log has numbered n events.
++func (f *logFixture) waitRecorded(t *testing.T, n uint64) {
++	t.Helper()
++	require.Eventually(t, func() bool {
++		f.log.mu.Lock()
++		defer f.log.mu.Unlock()
++		return f.log.last >= n
++	}, 5*time.Second, time.Millisecond)
++}
++
++func (f *logFixture) id(n uint64) string {
++	return f.log.format(n)
++}
++
++func created(id string) pubsub.Event[message.Message] {
++	return pubsub.Event[message.Message]{
++		Type:    pubsub.CreatedEvent,
++		Payload: message.Message{ID: id, SessionID: "s1"},
++	}
++}
++
++func updated(id string) pubsub.Event[message.Message] {
++	return pubsub.Event[message.Message]{
++		Type:    pubsub.UpdatedEvent,
++		Payload: message.Message{ID: id, SessionID: "s1"},
++	}
++}
++
++func ids(events []LoggedEvent) []string {
++	out := make([]string, len(events))
++	for i, e := range events {
++		out[i] = e.ID
++	}
++	return out
++}
++
++func messageIDs(events []LoggedEvent) []string {
++	out := make([]string, len(events))
++	for i, e := range events {
++		out[i] = e.Msg.(pubsub.Event[message.Message]).Payload.ID
++	}
++	return out
++}
++
++func nextLive(t *testing.T, s *EventStream) LoggedEvent {
++	t.Helper()
++	select {
++	case ev, ok := <-s.Events:
++		require.True(t, ok, "stream closed")
++		return ev.Payload
++	case <-time.After(5 * time.Second):
++		t.Fatal("timed out waiting for a live event")
++		return LoggedEvent{}
++	}
++}
++
++func TestEventLogIDsIncrease(t *testing.T) {
++	t.Parallel()
++	f := newLogFixture(t, 16)
++	s := f.log.open(t.Context(), "")
++	for i := range 5 {
++		f.publish(created(fmt.Sprintf("m%d", i)))
++	}
++	var got []string
++	for range 5 {
++		got = append(got, nextLive(t, s).ID)
++	}
++	require.Empty(t, s.Resync)
++	require.Empty(t, s.Replay, "a client that is not resuming gets no replay")
++	require.Equal(t, []string{f.id(1), f.id(2), f.id(3), f.id(4), f.id(5)}, got)
++	require.Regexp(t, `^[0-9a-f]{12}-1$`, got[0])
++}
++
++func TestEventLogReplaysAfterLastEvent(t *testing.T) {
++	t.Parallel()
++	f := newLogFixture(t, 16)
++	for i := range 5 {
++		f.publish(created(fmt.Sprintf("m%d", i)))
++	}
++	f.waitRecorded(t, 5)
++
++	s := f.log.open(t.Context(), f.id(2))
++	require.Empty(t, s.Resync)
++	require.Equal(t, []string{"m2", "m3", "m4"}, messageIDs(s.Replay))
++	require.Equal(t, []string{f.id(3), f.id(4), f.id(5)}, ids(s.Replay))
++
++	f.publish(created("m5"))
++	live := nextLive(t, s)
++	require.Equal(t, f.id(6), live.ID, "live events continue right after the replay")
++
++	// A client that saw the newest event has nothing to replay.
++	s = f.log.open(t.Context(), f.id(6))
++	require.Empty(t, s.Resync)
++	require.Empty(t, s.Replay)
++}
++
++// TestEventLogNoGapsOrDuplicatesUnderConcurrentPublish resumes streams
++// from the start while events are being published. Whenever the snapshot is
++// taken, the replay followed by the live events must be every event, once,
++// in order.
++func TestEventLogNoGapsOrDuplicatesUnderConcurrentPublish(t *testing.T) {
++	t.Parallel()
++	const (
++		publishers = 4
++		each       = 250
++		total      = publishers * each
++		resumers   = 24
++	)
++	f := newLogFixture(t, total)
++	start := f.id(0)
++
++	var published sync.WaitGroup
++	for p := range publishers {
++		published.Go(func() {
++			for i := range each {
++				f.publish(created(fmt.Sprintf("p%d-%d", p, i)))
++				if i%7 == 0 {
++					time.Sleep(time.Microsecond)
++				}
++			}
++		})
++	}
++
++	var wg sync.WaitGroup
++	errs := make(chan error, resumers)
++	for r := range resumers {
++		wg.Go(func() {
++			time.Sleep(time.Duration(r) * 200 * time.Microsecond)
++			s := f.log.open(t.Context(), start)
++			if s.Resync != "" {
++				errs <- fmt.Errorf("unexpected resync %q", s.Resync)
++				return
++			}
++			got := ids(s.Replay)
++			for len(got) < total {
++				select {
++				case ev := <-s.Events:
++					got = append(got, ev.Payload.ID)
++				case <-time.After(10 * time.Second):
++					errs <- fmt.Errorf("resumer %d: timed out after %d of %d events", r, len(got), total)
++					return
++				}
++			}
++			for i, id := range got {
++				if id != f.id(uint64(i+1)) {
++					errs <- fmt.Errorf("resumer %d: event %d is %s, want %s (replayed %d)", r, i, id, f.id(uint64(i+1)), len(s.Replay))
++					return
++				}
++			}
++		})
++	}
++	published.Wait()
++	wg.Wait()
++	close(errs)
++	for err := range errs {
++		require.NoError(t, err)
++	}
++}
++
++func TestEventLogTooOldAsksToResync(t *testing.T) {
++	t.Parallel()
++	f := newLogFixture(t, 4)
++	for i := range 10 {
++		f.publish(created(fmt.Sprintf("m%d", i)))
++	}
++	f.waitRecorded(t, 10)
++
++	// Events 7 to 10 are buffered, so a client that saw event 6 missed
++	// nothing the buffer lost, and one that saw event 5 missed event 6.
++	s := f.log.open(t.Context(), f.id(6))
++	require.Empty(t, s.Resync)
++	require.Equal(t, []string{"m6", "m7", "m8", "m9"}, messageIDs(s.Replay))
++
++	s = f.log.open(t.Context(), f.id(5))
++	require.Equal(t, ResyncTooOld, s.Resync)
++	require.Empty(t, s.Replay)
++	// The stream still goes live.
++	f.publish(created("m10"))
++	require.Equal(t, f.id(11), nextLive(t, s).ID)
++}
++
++func TestEventLogUnknownIDAsksToResync(t *testing.T) {
++	t.Parallel()
++	f := newLogFixture(t, 16)
++	f.publish(created("m0"))
++	f.waitRecorded(t, 1)
++
++	for name, id := range map[string]string{
++		"other epoch": "deadbeefdead-1",
++		"from future": f.log.epoch + "-99",
++		"no number":   f.log.epoch + "-",
++		"not a pair":  "garbage",
++		"negative":    f.log.epoch + "--1",
++	} {
++		s := f.log.open(t.Context(), id)
++		require.Equal(t, ResyncUnknownID, s.Resync, name)
++		require.Empty(t, s.Replay, name)
++	}
++}
++
++func TestEventLogWithoutBufferAlwaysResyncs(t *testing.T) {
++	t.Parallel()
++	f := newLogFixture(t, 0)
++	for i := range 3 {
++		f.publish(created(fmt.Sprintf("m%d", i)))
++	}
++	f.waitRecorded(t, 3)
++
++	require.Equal(t, ResyncTooOld, f.log.open(t.Context(), f.id(2)).Resync)
++	s := f.log.open(t.Context(), f.id(3))
++	require.Empty(t, s.Resync, "a client that saw the newest event missed nothing")
++	require.Empty(t, s.Replay)
++}
++
++// TestEventLogReplacedUpdatesDoNotUseTheBuffer streams updates of one
++// message, as a running turn does, and checks that they neither push other
++// events out of the buffer nor leave the client without the latest state.
++func TestEventLogReplacedUpdatesDoNotUseTheBuffer(t *testing.T) {
++	t.Parallel()
++	f := newLogFixture(t, 3)
++	f.publish(created("a"))
++	f.publish(created("b"))
++	for range 200 {
++		f.publish(updated("c"))
++	}
++	f.waitRecorded(t, 202)
++
++	s := f.log.open(t.Context(), f.id(0))
++	require.Empty(t, s.Resync)
++	require.Equal(t, []string{"a", "b", "c"}, messageIDs(s.Replay))
++	require.Equal(t, f.id(202), s.Replay[2].ID, "the update that is kept is the latest")
++
++	// A client that saw one of the replaced updates gets the latest.
++	s = f.log.open(t.Context(), f.id(100))
++	require.Empty(t, s.Resync)
++	require.Equal(t, []string{"c"}, messageIDs(s.Replay))
++}
++
++func TestEventLogDoesNotKeepToolProgress(t *testing.T) {
++	t.Parallel()
++	f := newLogFixture(t, 16)
++	f.publish(created("a"))
++	f.publish(pubsub.Event[tools.ToolProgress]{Payload: tools.ToolProgress{SessionID: "s1", ToolCallID: "c1"}})
++	f.publish(created("b"))
++	f.waitRecorded(t, 3)
++
++	s := f.log.open(t.Context(), f.id(0))
++	require.Empty(t, s.Resync)
++	require.Equal(t, []string{f.id(1), f.id(3)}, ids(s.Replay))
++}
++
++func TestEventLogReplaysOnlyPromptsStillOpen(t *testing.T) {
++	t.Parallel()
++	f := newLogFixture(t, 32)
++	permReq := func(call string) pubsub.Event[permission.PermissionRequest] {
++		return pubsub.Event[permission.PermissionRequest]{Payload: permission.PermissionRequest{ID: "r-" + call, SessionID: "s1", ToolCallID: call}}
++	}
++	permDone := func(call string) pubsub.Event[permission.PermissionNotification] {
++		return pubsub.Event[permission.PermissionNotification]{Payload: permission.PermissionNotification{SessionID: "s1", ToolCallID: call, Granted: true}}
++	}
++
++	f.publish(permReq("seen"))                                                                                     // 1: the client saw this.
++	f.publish(created("m"))                                                                                        // 2: last event the client saw.
++	f.publish(permReq("resolved"))                                                                                 // 3
++	f.publish(permReq("open"))                                                                                     // 4
++	f.publish(permDone("resolved"))                                                                                // 5
++	f.publish(permDone("seen"))                                                                                    // 6: closes a prompt the client has open.
++	f.publish(pubsub.Event[question.Request]{Payload: question.Request{ID: "q1", SessionID: "s1"}})                // 7
++	f.publish(pubsub.Event[question.Notification]{Payload: question.Notification{BatchID: "q1", SessionID: "s1"}}) // 8
++	f.publish(pubsub.Event[question.Request]{Payload: question.Request{ID: "q2", SessionID: "s1"}})                // 9
++	f.waitRecorded(t, 9)
++
++	s := f.log.open(t.Context(), f.id(2))
++	require.Empty(t, s.Resync)
++	require.Equal(t, []string{f.id(4), f.id(6), f.id(9)}, ids(s.Replay),
++		"the resolved prompts are gone, the open ones and the dismissal of a seen one stay")
++}
++
++func TestEventLogResetEndsStreamsAndInvalidatesIDs(t *testing.T) {
++	t.Parallel()
++	f := newLogFixture(t, 16)
++	f.publish(created("a"))
++	f.waitRecorded(t, 1)
++	old := f.id(1)
++	s := f.log.open(t.Context(), "")
++
++	f.log.reset()
++
++	select {
++	case _, ok := <-s.Events:
++		require.False(t, ok, "attached streams end so their clients come back")
++	case <-time.After(5 * time.Second):
++		t.Fatal("stream was not closed by the reset")
++	}
++	s = f.log.open(t.Context(), old)
++	require.Equal(t, ResyncUnknownID, s.Resync)
++	// The log keeps working under its new epoch.
++	f.log.record(t.Context(), pubsub.Event[tea.Msg]{Payload: created("b")})
++	require.Equal(t, f.log.epoch+"-1", nextLive(t, s).ID)
++}
++
++// TestEventLogMustDeliverIsKept makes sure a must-deliver event is
++// delivered as one to the streams.
++func TestEventLogMustDeliverIsKept(t *testing.T) {
++	t.Parallel()
++	f := newLogFixture(t, 16)
++	s := f.log.open(t.Context(), "")
++	f.broker.PublishMustDeliver(context.Background(), pubsub.UpdatedEvent, tea.Msg(created("a")))
++	require.Equal(t, f.id(1), nextLive(t, s).ID)
++}
++
++func TestReplaySizeFromEnv(t *testing.T) {
++	t.Setenv("CRUSH_SERVER_REPLAY_BUFFER", "")
++	require.Equal(t, DefaultEventReplaySize, countFromEnv("CRUSH_SERVER_REPLAY_BUFFER", DefaultEventReplaySize))
++	for in, want := range map[string]int{"0": 0, "7": 7, "-1": DefaultEventReplaySize, "many": DefaultEventReplaySize} {
++		t.Setenv("CRUSH_SERVER_REPLAY_BUFFER", in)
++		require.Equal(t, want, countFromEnv("CRUSH_SERVER_REPLAY_BUFFER", DefaultEventReplaySize), in)
++	}
++}
+diff --git a/internal/backend/events.go b/internal/backend/events.go
+index 20930714..71bf1304 100644
+--- a/internal/backend/events.go
++++ b/internal/backend/events.go
+@@ -52,6 +52,22 @@ func (b *Backend) SubscribeEventsWithOverflow(ctx context.Context, workspaceID s
+ 	return events, overflow, nil
+ }
+ 
++// OpenEventStream attaches a client to the workspace's event stream.
++// lastEventID is the ID of the last event the client saw, as written to its
++// previous stream, or "" for a client that is not resuming. The returned
++// stream holds the events the client missed, or says that it has to refetch,
++// followed by the live events, with none lost or repeated in between.
++func (b *Backend) OpenEventStream(ctx context.Context, workspaceID, lastEventID string) (*EventStream, error) {
++	ws, err := b.GetWorkspace(workspaceID)
++	if err != nil {
++		return nil, err
++	}
++	b.mu.Lock()
++	size := b.replaySize
++	b.mu.Unlock()
++	return ws.eventLog(size).open(ctx, lastEventID), nil
++}
++
+ // RootSessionID resolves sessionID to its top-level session by walking
+ // the parent chain. Subagent sessions (created by the agent tool or
+ // agentic fetch) carry derived IDs; their interactive prompts are
+diff --git a/internal/backend/testing.go b/internal/backend/testing.go
+index aa53cda4..9e200eb4 100644
+--- a/internal/backend/testing.go
++++ b/internal/backend/testing.go
+@@ -69,3 +69,17 @@ func WorkspaceLiveStreamCountForTest(ws *Workspace) int {
+ 	}
+ 	return n
+ }
++
++// WorkspaceEventsRecordedForTest returns how many events the workspace's
++// event log has numbered so far, or 0 before its first stream. The log
++// records events asynchronously, so tests that publish a burst and then
++// depend on how streams fared wait on this.
++func WorkspaceEventsRecordedForTest(ws *Workspace) uint64 {
++	l := ws.events
++	if l == nil {
++		return 0
++	}
++	l.mu.Lock()
++	defer l.mu.Unlock()
++	return l.last
++}
+diff --git a/internal/client/proto.go b/internal/client/proto.go
+index 55c5552a..50be7f9b 100644
+--- a/internal/client/proto.go
++++ b/internal/client/proto.go
+@@ -150,6 +150,13 @@ func (c *Client) SubscribeEvents(ctx context.Context, id string) (<-chan any, er
+ 				continue
+ 			}
+ 
++			// The server numbers events with id: lines so that clients can
++			// resume a dropped stream. This client refetches its state when
++			// it reconnects instead, so it has no use for them.
++			if bytes.HasPrefix(line, []byte("id:")) {
++				continue
++			}
++
+ 			data, ok := bytes.CutPrefix(line, []byte("data:"))
+ 			if !ok {
+ 				slog.Warn("Invalid event format", "line", string(line))
+diff --git a/internal/client/proto_test.go b/internal/client/proto_test.go
+index 870e5421..33a5e9c7 100644
+--- a/internal/client/proto_test.go
++++ b/internal/client/proto_test.go
+@@ -287,3 +287,29 @@ func TestSendHiddenContinuation(t *testing.T) {
+ 	require.True(t, msg.HiddenUserMessage)
+ 	require.Equal(t, "Implement the plan.", msg.Prompt)
+ }
++
++// TestSubscribeEventsIgnoresEventIDs checks that the id: lines the server
++// puts before events do not end the stream or produce events of their own.
++func TestSubscribeEventsIgnoresEventIDs(t *testing.T) {
++	t.Parallel()
++
++	payload := marshalSSEPayload(t)
++	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
++		w.Header().Set("Content-Type", "text/event-stream")
++		_, _ = fmt.Fprintf(w, "id: 3f9a1c0e52b7-1\ndata: %s\n\n", payload)
++		_, _ = fmt.Fprintf(w, "data: %s\n\n", payload)
++		_, _ = fmt.Fprintf(w, "id: 3f9a1c0e52b7-2\ndata: %s\n\n", payload)
++	}))
++	defer srv.Close()
++
++	ctx, cancel := context.WithCancel(context.Background())
++	defer cancel()
++	events, err := captureClient(t, srv).SubscribeEvents(ctx, "ws1")
++	require.NoError(t, err)
++
++	var got int
++	for range events {
++		got++
++	}
++	require.Equal(t, 3, got)
++}
+diff --git a/internal/proto/resync.go b/internal/proto/resync.go
+new file mode 100644
+index 00000000..f4ae1035
+--- /dev/null
++++ b/internal/proto/resync.go
+@@ -0,0 +1,12 @@
++package proto
++
++// ResyncRequired is the payload of a resync_required event. The server sends
++// it, once, to a client that asked to resume its event stream when it cannot:
++// the client has to refetch the state it keeps (sessions, messages, pending
++// prompts) before it trusts the events that follow.
++type ResyncRequired struct {
++	// Reason is "too_old" when the events the client missed are no longer
++	// buffered, or "unknown_id" when the ID it sent is not one this server
++	// gave out (another server run, or a malformed ID).
++	Reason string `json:"reason"`
++}
+diff --git a/internal/pubsub/events.go b/internal/pubsub/events.go
+index 2bf8bab6..72bae0a1 100644
+--- a/internal/pubsub/events.go
++++ b/internal/pubsub/events.go
+@@ -38,6 +38,7 @@ const (
+ 	PayloadTypeSSHNotification        PayloadType = "ssh_prompt_notification"
+ 	PayloadTypePermissionModeChanged  PayloadType = "permission_mode_changed"
+ 	PayloadTypeToolProgress           PayloadType = "tool_progress"
++	PayloadTypeResyncRequired         PayloadType = "resync_required"
+ )
+ 
+ // Payload wraps a discriminated JSON payload with a type tag.
+diff --git a/internal/server/events.go b/internal/server/events.go
+index 2ae342fc..d930624c 100644
+--- a/internal/server/events.go
++++ b/internal/server/events.go
+@@ -241,6 +241,8 @@ func wrapEvent(ev any) *pubsub.Payload {
+ 			Type:    e.Type,
+ 			Payload: proto.ToolProgress(e.Payload),
+ 		})
++	case proto.ResyncRequired:
++		return envelope(pubsub.PayloadTypeResyncRequired, e)
+ 	default:
+ 		slog.Warn("Unrecognized event type for SSE wrapping", "type", fmt.Sprintf("%T", ev))
+ 		return nil
+@@ -312,6 +314,30 @@ func (c *controllerV1) deliverToClient(ctx context.Context, workspaceID, clientI
+ 	return root == current
+ }
+ 
++// deliverReplayToClient reports whether a buffered event should be replayed
++// to a client that is resuming its stream. It applies the same scoping as
++// [controllerV1.deliverToClient], but never fails open: a client that has
++// not reported a session yet, or a session that cannot be resolved, gets no
++// scoped events. A replay is not what keeps a prompt from being stranded.
++// A client that reports its session is sent the pending prompts of that
++// session then (see Backend.republishPendingPrompts), so skipping here
++// loses nothing and cannot show a prompt to the wrong session.
++func (c *controllerV1) deliverReplayToClient(ctx context.Context, workspaceID, clientID string, ev any) bool {
++	sessionID, scoped := sessionScopedEventID(ev)
++	if !scoped {
++		return true
++	}
++	current, reported := c.backend.ClientCurrentSession(workspaceID, clientID)
++	if !reported || current == "" {
++		return false
++	}
++	if sessionID == current {
++		return true
++	}
++	root, err := c.backend.RootSessionID(ctx, workspaceID, sessionID)
++	return err == nil && root == current
++}
++
+ // envelope marshals the inner event and wraps it in a pubsub.Payload.
+ func envelope(payloadType pubsub.PayloadType, inner any) *pubsub.Payload {
+ 	raw, err := json.Marshal(inner)
+diff --git a/internal/server/proto.go b/internal/server/proto.go
+index e8884c76..63f0a2e8 100644
+--- a/internal/server/proto.go
++++ b/internal/server/proto.go
+@@ -221,11 +221,16 @@ func (c *controllerV1) handleGetWorkspaceEvents(w http.ResponseWriter, r *http.R
+ 	// detect a live subscriber; subscribing first guarantees that
+ 	// once a client appears attached, any published event is
+ 	// delivered rather than dropped on a not-yet-registered stream.
+-	events, overflow, err := c.backend.SubscribeEventsWithOverflow(r.Context(), id)
++	//
++	// The stream also takes its snapshot of the events a reconnecting
++	// client missed in this step, which is what keeps replay and live
++	// events from overlapping or leaving a gap.
++	stream, err := c.backend.OpenEventStream(r.Context(), id, lastEventID(r))
+ 	if err != nil {
+ 		c.handleError(w, r, err)
+ 		return
+ 	}
++	events, overflow := stream.Events, stream.Overflow
+ 	sessions, err := c.backend.SubscribeClientSessions(r.Context(), id)
+ 	if err != nil {
+ 		c.handleError(w, r, err)
+@@ -272,6 +277,27 @@ func (c *controllerV1) handleGetWorkspaceEvents(w http.ResponseWriter, r *http.R
+ 		return
+ 	}
+ 
++	// A client that asked to resume either gets the events it missed or,
++	// when they are gone, a single event telling it to refetch. Replayed
++	// events are scoped to the client's current session like live ones.
++	if stream.Resync != "" {
++		slog.Info("Event stream cannot resume; asking the client to refetch",
++			"workspace", id, "client_id", clientID, "reason", stream.Resync)
++		if err := c.writeEvent(w, r, flusher, "", proto.ResyncRequired{Reason: stream.Resync}); err != nil {
++			writeFailed(err)
++			return
++		}
++	}
++	for _, ev := range stream.Replay {
++		if !c.deliverReplayToClient(r.Context(), id, clientID, ev.Msg) {
++			continue
++		}
++		if err := c.writeEvent(w, r, flusher, ev.ID, ev.Msg); err != nil {
++			writeFailed(err)
++			return
++		}
++	}
++
+ 	for {
+ 		select {
+ 		case <-r.Context().Done():
+@@ -294,10 +320,10 @@ func (c *controllerV1) handleGetWorkspaceEvents(w http.ResponseWriter, r *http.R
+ 			if !ok {
+ 				return
+ 			}
+-			if !c.deliverToClient(r.Context(), id, clientID, ev.Payload) {
++			if !c.deliverToClient(r.Context(), id, clientID, ev.Payload.Msg) {
+ 				continue
+ 			}
+-			if err := c.writeEvent(w, r, flusher, ev.Payload); err != nil {
++			if err := c.writeEvent(w, r, flusher, ev.Payload.ID, ev.Payload.Msg); err != nil {
+ 				writeFailed(err)
+ 				return
+ 			}
+@@ -306,7 +332,7 @@ func (c *controllerV1) handleGetWorkspaceEvents(w http.ResponseWriter, r *http.R
+ 				sessions = nil
+ 				continue
+ 			}
+-			if err := c.writeEvent(w, r, flusher, sev); err != nil {
++			if err := c.writeEvent(w, r, flusher, "", sev); err != nil {
+ 				writeFailed(err)
+ 				return
+ 			}
+@@ -339,11 +365,23 @@ func unblockWritesOnOverflow(flusher *http.ResponseController, overflow <-chan s
+ 	}
+ }
+ 
++// lastEventID returns the ID of the last event a reconnecting client saw. It
++// is the Last-Event-ID header that EventSource sends on its own, or the
++// last_event_id query parameter for clients that cannot set headers.
++func lastEventID(r *http.Request) string {
++	if id := r.Header.Get("Last-Event-ID"); id != "" {
++		return id
++	}
++	return r.URL.Query().Get("last_event_id")
++}
++
+ // writeEvent wraps a workspace event in its SSE envelope and writes it to
+-// the stream. Events with no wire form are skipped. It returns an error
++// the stream, under id when it is not empty. Events that did not come from
++// the workspace's event log have no ID, which leaves the client's last ID
++// as it was. Events with no wire form are skipped. It returns an error
+ // when the stream can no longer be written to, in which case the caller
+ // ends the stream.
+-func (c *controllerV1) writeEvent(w http.ResponseWriter, r *http.Request, flusher *http.ResponseController, ev any) error {
++func (c *controllerV1) writeEvent(w http.ResponseWriter, r *http.Request, flusher *http.ResponseController, id string, ev any) error {
+ 	wrapped := wrapEvent(ev)
+ 	if wrapped == nil {
+ 		return nil
+@@ -353,7 +391,13 @@ func (c *controllerV1) writeEvent(w http.ResponseWriter, r *http.Request, flushe
+ 		c.server.logError(r, "Failed to marshal event", "error", err)
+ 		return nil
+ 	}
+-	if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
++	if id != "" {
++		// One write, so the id line cannot be separated from its data.
++		_, err = fmt.Fprintf(w, "id: %s\ndata: %s\n\n", id, data)
++	} else {
++		_, err = fmt.Fprintf(w, "data: %s\n\n", data)
++	}
++	if err != nil {
+ 		return err
+ 	}
+ 	if err := flusher.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+diff --git a/internal/server/sse_overflow_test.go b/internal/server/sse_overflow_test.go
+index d30d0400..ff76ecbc 100644
+--- a/internal/server/sse_overflow_test.go
++++ b/internal/server/sse_overflow_test.go
+@@ -135,6 +135,12 @@ func TestE2E_StalledStreamClosedOnOverflow(t *testing.T) {
+ 			Payload: message.Message{ID: fmt.Sprintf("m-%d", i), SessionID: "s-overflow", Role: message.Assistant},
+ 		})
+ 	}
++	// The event log records events asynchronously. Resume only once it
++	// has handed all of them to the stalled stream, as it has no more to
++	// drop for it afterwards.
++	require.Eventually(t, func() bool {
++		return backend.WorkspaceEventsRecordedForTest(h.workspace) >= 4096+64
++	}, 10*time.Second, time.Millisecond)
+ 	close(resume)
+ 	select {
+ 	case <-served:
+diff --git a/internal/server/sse_replay_test.go b/internal/server/sse_replay_test.go
+new file mode 100644
+index 00000000..3761ae44
+--- /dev/null
++++ b/internal/server/sse_replay_test.go
+@@ -0,0 +1,388 @@
++package server
++
++import (
++	"bufio"
++	"context"
++	"encoding/json"
++	"fmt"
++	"net/http"
++	"net/url"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/charmbracelet/crush/internal/backend"
++	"github.com/charmbracelet/crush/internal/message"
++	"github.com/charmbracelet/crush/internal/permission"
++	"github.com/charmbracelet/crush/internal/proto"
++	"github.com/charmbracelet/crush/internal/pubsub"
++	"github.com/google/uuid"
++	"github.com/stretchr/testify/require"
++)
++
++// sseFrame is one event as it came off the wire.
++type sseFrame struct {
++	ID      string
++	Type    string
++	Payload json.RawMessage
++}
++
++// messageID returns the ID of the message a message event carries.
++func (f sseFrame) messageID(t *testing.T) string {
++	t.Helper()
++	require.Equal(t, pubsub.PayloadTypeMessage, f.Type)
++	var ev pubsub.Event[proto.Message]
++	require.NoError(t, json.Unmarshal(f.Payload, &ev))
++	return ev.Payload.ID
++}
++
++// resumeStream is an event stream opened with an optional last event ID.
++type resumeStream struct {
++	frames chan sseFrame
++	cancel context.CancelFunc
++}
++
++// openResumable opens the workspace's event stream for clientID. lastID is
++// sent as Last-Event-ID, or as the last_event_id query parameter when
++// viaQuery is set.
++func (h *e2eHarness) openResumable(t *testing.T, workspaceID, clientID, lastID string, viaQuery bool) *resumeStream {
++	t.Helper()
++	ctx, cancel := context.WithCancel(t.Context())
++	t.Cleanup(cancel)
++
++	q := url.Values{"client_id": []string{clientID}}
++	if viaQuery && lastID != "" {
++		q.Set("last_event_id", lastID)
++	}
++	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
++		h.httpSrv.URL+"/v1/workspaces/"+workspaceID+"/events?"+q.Encode(), nil)
++	require.NoError(t, err)
++	if !viaQuery && lastID != "" {
++		req.Header.Set("Last-Event-ID", lastID)
++	}
++	resp, err := h.httpSrv.Client().Do(req)
++	require.NoError(t, err)
++	require.Equal(t, http.StatusOK, resp.StatusCode)
++
++	s := &resumeStream{frames: make(chan sseFrame, 4096), cancel: cancel}
++	h.sseWG.Go(func() {
++		defer resp.Body.Close()
++		defer close(s.frames)
++		r := bufio.NewReader(resp.Body)
++		var cur sseFrame
++		for {
++			line, err := r.ReadString('\n')
++			if err != nil {
++				return
++			}
++			line = strings.TrimRight(line, "\n")
++			switch {
++			case line == "":
++				if cur.Type != "" {
++					s.frames <- cur
++				}
++				cur = sseFrame{}
++			case strings.HasPrefix(line, "id: "):
++				cur.ID = strings.TrimPrefix(line, "id: ")
++			case strings.HasPrefix(line, "data: "):
++				var p pubsub.Payload
++				if json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &p) == nil {
++					cur.Type, cur.Payload = p.Type, p.Payload
++				}
++			}
++		}
++	})
++	return s
++}
++
++// next returns the next frame of the given type that carries an ID, or of
++// the resync type, skipping the replays every stream starts with.
++func (s *resumeStream) next(t *testing.T) sseFrame {
++	t.Helper()
++	for {
++		select {
++		case f, ok := <-s.frames:
++			require.True(t, ok, "stream closed")
++			if f.ID != "" || f.Type == pubsub.PayloadTypeResyncRequired {
++				return f
++			}
++		case <-time.After(5 * time.Second):
++			t.Fatal("timed out waiting for an event")
++		}
++	}
++}
++
++// expectQuiet fails if the stream delivers an identified frame soon.
++func (s *resumeStream) expectQuiet(t *testing.T) {
++	t.Helper()
++	deadline := time.After(150 * time.Millisecond)
++	for {
++		select {
++		case f := <-s.frames:
++			if f.ID != "" || f.Type == pubsub.PayloadTypeResyncRequired {
++				t.Fatalf("unexpected %s event %s", f.Type, f.ID)
++			}
++		case <-deadline:
++			return
++		}
++	}
++}
++
++func (h *e2eHarness) sendMessage(id string) {
++	h.app.SendEvent(pubsub.Event[message.Message]{
++		Type:    pubsub.CreatedEvent,
++		Payload: message.Message{ID: id, SessionID: "s", Role: message.Assistant},
++	})
++}
++
++// connect opens a stream for a new client and waits until it is attached.
++func (h *e2eHarness) connect(t *testing.T) (*resumeStream, string) {
++	t.Helper()
++	cid := uuid.New().String()
++	before := backendStreams(h)
++	s := h.openResumable(t, h.workspace.ID, cid, "", false)
++	h.waitForAttached(t, before+1)
++	return s, cid
++}
++
++func TestSSEEventsCarryIncreasingIDs(t *testing.T) {
++	t.Parallel()
++	h := newE2EHarness(t)
++	s, _ := h.connect(t)
++	for i := range 5 {
++		h.sendMessage(fmt.Sprintf("m%d", i))
++	}
++	prev := uint64(0)
++	epoch := ""
++	for i := range 5 {
++		f := s.next(t)
++		require.Equal(t, fmt.Sprintf("m%d", i), f.messageID(t))
++		e, n, ok := strings.Cut(f.ID, "-")
++		require.True(t, ok, f.ID)
++		if epoch == "" {
++			epoch = e
++		}
++		require.Equal(t, epoch, e)
++		num := parseUint(t, n)
++		require.Greater(t, num, prev)
++		prev = num
++	}
++}
++
++func TestSSEFreshConnectDoesNotReplayOrResync(t *testing.T) {
++	t.Parallel()
++	h := newE2EHarness(t)
++	s, _ := h.connect(t)
++	h.sendMessage("old")
++	require.Equal(t, "old", s.next(t).messageID(t))
++
++	fresh := h.openResumable(t, h.workspace.ID, uuid.New().String(), "", false)
++	h.waitForAttached(t, 2)
++	fresh.expectQuiet(t)
++}
++
++func TestSSEResumeReplaysMissedEvents(t *testing.T) {
++	t.Parallel()
++	for _, viaQuery := range []bool{false, true} {
++		t.Run(fmt.Sprintf("query=%v", viaQuery), func(t *testing.T) {
++			t.Parallel()
++			h := newE2EHarness(t)
++			holder, _ := h.connect(t)
++			s, cid := h.connect(t)
++			h.sendMessage("a")
++			h.sendMessage("b")
++			require.Equal(t, "a", s.next(t).messageID(t))
++			last := s.next(t)
++			require.Equal(t, "b", last.messageID(t))
++			require.Equal(t, "a", holder.next(t).messageID(t))
++			s.cancel()
++
++			// Published while the client is away.
++			h.sendMessage("c")
++			h.sendMessage("d")
++			require.Equal(t, "b", holder.next(t).messageID(t))
++			require.Equal(t, "c", holder.next(t).messageID(t))
++			require.Equal(t, "d", holder.next(t).messageID(t))
++
++			back := h.openResumable(t, h.workspace.ID, cid, last.ID, viaQuery)
++			h.sendMessage("e")
++			for _, want := range []string{"c", "d", "e"} {
++				require.Equal(t, want, back.next(t).messageID(t))
++			}
++			back.expectQuiet(t)
++		})
++	}
++}
++
++// TestSSEResumeUnderConcurrentPublish drops and resumes a stream over and
++// over while events are published, and checks that the client sees every
++// event exactly once and in order.
++func TestSSEResumeUnderConcurrentPublish(t *testing.T) {
++	t.Parallel()
++	h := newE2EHarness(t)
++	const total = 400
++	s, cid := h.connect(t)
++
++	go func() {
++		for i := range total {
++			h.sendMessage(fmt.Sprintf("m%04d", i))
++			if i%10 == 0 {
++				time.Sleep(time.Millisecond)
++			}
++		}
++	}()
++
++	var got []string
++	last := ""
++	for len(got) < total {
++		take := 7 + len(got)%23
++		for range take {
++			if len(got) == total {
++				break
++			}
++			f := s.next(t)
++			if f.Type == pubsub.PayloadTypeResyncRequired {
++				t.Fatalf("unexpected resync: %s", f.Payload)
++			}
++			got = append(got, f.messageID(t))
++			last = f.ID
++		}
++		if len(got) == total {
++			break
++		}
++		s.cancel()
++		s = h.openResumable(t, h.workspace.ID, cid, last, len(got)%2 == 0)
++	}
++
++	want := make([]string, total)
++	for i := range want {
++		want[i] = fmt.Sprintf("m%04d", i)
++	}
++	require.Equal(t, want, got)
++}
++
++func TestSSEResumeTooOldAsksToRefetch(t *testing.T) {
++	t.Parallel()
++	h := newE2EHarness(t)
++	h.backend.SetEventReplaySize(3)
++	holder, _ := h.connect(t)
++	s, cid := h.connect(t)
++	h.sendMessage("a")
++	first := s.next(t)
++	s.cancel()
++	for _, id := range []string{"b", "c", "d", "e", "f"} {
++		h.sendMessage(id)
++	}
++	for _, id := range []string{"a", "b", "c", "d", "e", "f"} {
++		require.Equal(t, id, holder.next(t).messageID(t))
++	}
++
++	back := h.openResumable(t, h.workspace.ID, cid, first.ID, false)
++	f := back.next(t)
++	require.Equal(t, pubsub.PayloadTypeResyncRequired, f.Type)
++	require.Empty(t, f.ID, "resync_required must not move the client's last event ID")
++	require.JSONEq(t, `{"reason":"too_old"}`, string(f.Payload))
++
++	// The stream carries on with live events, with nothing replayed.
++	h.sendMessage("g")
++	require.Equal(t, "g", back.next(t).messageID(t))
++}
++
++func TestSSEResumeFromOtherServerRunAsksToRefetch(t *testing.T) {
++	t.Parallel()
++	h := newE2EHarness(t)
++	s, _ := h.connect(t)
++	h.sendMessage("a")
++	first := s.next(t)
++	_, n, _ := strings.Cut(first.ID, "-")
++
++	for _, id := range []string{"0123456789ab-" + n, "not-an-id", first.ID + "0"} {
++		back := h.openResumable(t, h.workspace.ID, uuid.New().String(), id, false)
++		f := back.next(t)
++		require.Equal(t, pubsub.PayloadTypeResyncRequired, f.Type, id)
++		require.JSONEq(t, `{"reason":"unknown_id"}`, string(f.Payload), id)
++		back.cancel()
++	}
++}
++
++// TestSSEReplayRespectsSessionScoping checks that replayed prompts reach
++// only the clients viewing their session, that a prompt which was resolved
++// while the client was away is not replayed at all, and that a client that
++// never reported a session gets no prompts from a replay.
++func TestSSEReplayRespectsSessionScoping(t *testing.T) {
++	t.Parallel()
++	h := newE2EHarness(t)
++	ctx := t.Context()
++	holder, _ := h.connect(t)
++	a, cidA := h.connect(t)
++	b, cidB := h.connect(t)
++	_, cidNew := h.connect(t)
++	h.setCurrentSession(t, ctx, h.workspace.ID, cidA, "sA")
++	h.setCurrentSession(t, ctx, h.workspace.ID, cidB, "sB")
++
++	h.sendMessage("before")
++	require.Equal(t, "before", holder.next(t).messageID(t))
++	lastA := a.next(t)
++	lastB := b.next(t)
++	a.cancel()
++	b.cancel()
++
++	req := func(session, call string) {
++		h.app.SendEvent(pubsub.Event[permission.PermissionRequest]{
++			Type:    pubsub.CreatedEvent,
++			Payload: permission.PermissionRequest{ID: "r-" + call, SessionID: session, ToolCallID: call, ToolName: "bash"},
++		})
++	}
++	req("sA", "a-open")
++	req("sA", "a-done")
++	h.app.SendEvent(pubsub.Event[permission.PermissionNotification]{
++		Type:    pubsub.CreatedEvent,
++		Payload: permission.PermissionNotification{SessionID: "sA", ToolCallID: "a-done", Granted: true},
++	})
++	req("sB", "b-open")
++	h.sendMessage("after")
++	for range 5 {
++		holder.next(t)
++	}
++
++	kinds := func(s *resumeStream) []string {
++		var out []string
++		for {
++			f := s.next(t)
++			switch f.Type {
++			case pubsub.PayloadTypePermissionRequest:
++				var ev pubsub.Event[proto.PermissionRequest]
++				require.NoError(t, json.Unmarshal(f.Payload, &ev))
++				out = append(out, ev.Payload.ToolCallID)
++			case pubsub.PayloadTypeMessage:
++				out = append(out, f.messageID(t))
++				return out
++			default:
++				out = append(out, f.Type)
++			}
++		}
++	}
++
++	backA := h.openResumable(t, h.workspace.ID, cidA, lastA.ID, false)
++	require.Equal(t, []string{"a-open", "after"}, kinds(backA),
++		"A sees its open prompt, not the resolved one and not B's")
++
++	backB := h.openResumable(t, h.workspace.ID, cidB, lastB.ID, false)
++	require.Equal(t, []string{"b-open", "after"}, kinds(backB))
++
++	// A client that never reported a session resumes without any prompt.
++	backNew := h.openResumable(t, h.workspace.ID, cidNew, lastA.ID, false)
++	require.Equal(t, []string{"after"}, kinds(backNew))
++}
++
++func parseUint(t *testing.T, s string) uint64 {
++	t.Helper()
++	var n uint64
++	_, err := fmt.Sscanf(s, "%d", &n)
++	require.NoError(t, err)
++	return n
++}
++
++func backendStreams(h *e2eHarness) int {
++	return backend.WorkspaceLiveStreamCountForTest(h.workspace)
++}
+diff --git a/internal/server/theme.go b/internal/server/theme.go
+index c9932a43..c744dc8d 100644
+--- a/internal/server/theme.go
++++ b/internal/server/theme.go
+@@ -73,7 +73,7 @@ func (c *controllerV1) replayHostTheme(w http.ResponseWriter, r *http.Request, f
+ 	if err != nil || st.Theme == nil {
+ 		return nil
+ 	}
+-	return c.writeEvent(w, r, flusher, pubsub.Event[proto.HostThemeState]{
++	return c.writeEvent(w, r, flusher, "", pubsub.Event[proto.HostThemeState]{
+ 		Type:    pubsub.UpdatedEvent,
+ 		Payload: st,
+ 	})
+@@ -90,7 +90,7 @@ func (c *controllerV1) replayClientSessions(w http.ResponseWriter, r *http.Reque
+ 		return nil
+ 	}
+ 	for _, s := range sessions {
+-		if err := c.writeEvent(w, r, flusher, pubsub.Event[proto.ClientSession]{
++		if err := c.writeEvent(w, r, flusher, "", pubsub.Event[proto.ClientSession]{
+ 			Type:    pubsub.UpdatedEvent,
+ 			Payload: s,
+ 		}); err != nil {
+-- 
+2.43.0
+
