@@ -1,7 +1,9 @@
 package dev.ilgax.crushmobile.feature.shell
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -47,6 +49,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ilgax.crushmobile.api.model.Session
 import dev.ilgax.crushmobile.domain.connection.ConnectionState
 import dev.ilgax.crushmobile.domain.profile.ConnectionProfile
+import dev.ilgax.crushmobile.domain.profile.FolderLabels
 import dev.ilgax.crushmobile.domain.profile.ProfileKind
 import dev.ilgax.crushmobile.ui.components.SectionLabel
 import dev.ilgax.crushmobile.ui.components.StatusDot
@@ -184,19 +187,32 @@ private fun ConnectionRow(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun WorkspaceList(p: ConnectionProfile, workspace: WorkspaceUi?, vm: AppViewModel, closeDrawer: () -> Unit, onOpenFolder: () -> Unit) {
     val recents = vm.profiles.collectAsStateWithLifecycle().value.firstOrNull { it.id == p.id }?.recentWorkspaces.orEmpty()
     Column(Modifier.padding(start = 28.dp)) {
         SectionLabel("Folders")
+        val labels = remember(recents) { FolderLabels.of(recents) }
+        var showPath by remember { mutableStateOf<String?>(null) }
+        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
         recents.forEach { path ->
             val sel = workspace?.path == path
             Text(
-                path, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp).clip(RoundedCornerShape(10.dp))
+                labels[path] ?: path, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp).clip(RoundedCornerShape(10.dp))
                     .background(if (sel) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent)
-                    .clickable { vm.openWorkspace(path); closeDrawer() }.padding(horizontal = 12.dp, vertical = 10.dp),
+                    .combinedClickable(onClick = { vm.openWorkspace(path); closeDrawer() }, onLongClick = { showPath = path })
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        showPath?.let { full ->
+            AlertDialog(
+                onDismissRequest = { showPath = null }, title = { Text("Folder path") },
+                text = { Text(full, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)) },
+                confirmButton = { TextButton({ clipboard.setText(androidx.compose.ui.text.AnnotatedString(full)); showPath = null }) { Text("Copy") } },
+                dismissButton = { TextButton({ showPath = null }) { Text("Close") } },
             )
         }
         TextButton(onOpenFolder, Modifier.padding(horizontal = 4.dp)) { Text("Open folder…") }
@@ -208,7 +224,17 @@ private fun SessionList(open: WorkspaceUi.Open, selectedId: String?, vm: AppView
     val sessions by open.session.sessions.collectAsStateWithLifecycle()
     Column(Modifier.padding(start = 28.dp)) {
         SectionLabel("Sessions")
-        sessions.forEach { s -> SessionRow(s, s.id == selectedId, onClick = { vm.selectSession(s.id); closeDrawer() }, onDelete = { vm.deleteSession(s.id) }) }
+        var confirm by remember { mutableStateOf<Session?>(null) }
+        val server = vm.selectedProfile.collectAsStateWithLifecycle().value?.name.orEmpty()
+        sessions.forEach { s -> SessionRow(s, s.id == selectedId, onClick = { vm.selectSession(s.id); closeDrawer() }, onDelete = { confirm = s }) }
+        confirm?.let { s ->
+            AlertDialog(
+                onDismissRequest = { confirm = null }, title = { Text("Are you sure?") },
+                text = { Text("Delete session \"${s.title.ifBlank { "New session" }}\"? Its messages are removed from Crush on $server. This can't be undone.") },
+                confirmButton = { TextButton({ vm.deleteSession(s.id); confirm = null }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+                dismissButton = { TextButton({ confirm = null }) { Text("Cancel") } },
+            )
+        }
         if (sessions.isEmpty()) {
             Text("No sessions yet", Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
