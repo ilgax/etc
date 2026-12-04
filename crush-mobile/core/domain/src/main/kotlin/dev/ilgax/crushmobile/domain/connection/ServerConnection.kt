@@ -8,6 +8,7 @@ import dev.ilgax.crushmobile.api.model.VersionInfo
 import dev.ilgax.crushmobile.domain.profile.AppKey
 import dev.ilgax.crushmobile.domain.profile.AuthKind
 import dev.ilgax.crushmobile.domain.profile.ConnectionProfile
+import dev.ilgax.crushmobile.domain.profile.ProfileKind
 import dev.ilgax.crushmobile.domain.profile.SecretStore
 import dev.ilgax.crushmobile.domain.workspace.WorkspaceSession
 import dev.ilgax.crushmobile.transport.FileKeyIdentity
@@ -208,6 +209,18 @@ public class ServerConnection(
         ws.forEach { runCatching { it.close() } }
         runCatching { transportOrNull?.close() }
         transportOrNull = null; apiOrNull = null; eventsOrNull = null; socketPath = null
+    }
+
+    /**
+     * The absolute folder for [path]: `~` forms are expanded on the server (the API wants absolute
+     * paths) and, for the Termux profile, created when missing (D36). Other paths are returned as typed.
+     */
+    public suspend fun resolveFolder(path: String): String {
+        val p = path.trim()
+        if (!FolderPaths.isHomeRelative(p)) return p
+        val r = transport.run("sh -c " + shellQuote(FolderPaths.script(p, create = profile.kind == ProfileKind.LocalTermux)), 15_000)
+        if (!r.ok || r.stdout.isBlank()) throw IOException("Cannot open $p on the server: " + r.stderr.trim().ifBlank { "exit ${r.exit}" })
+        return r.stdout.trim()
     }
 
     /** Closes workspaces and the SSH session. */

@@ -113,7 +113,7 @@ fun AppDrawer(vm: AppViewModel, closeDrawer: () -> Unit) {
     }
 
     if (openFolderDialog) {
-        OpenFolderDialog(onDismiss = { openFolderDialog = false }, onOpen = { vm.openWorkspace(it); openFolderDialog = false; closeDrawer() })
+        OpenFolderDialog(initial = vm.selectedProfile.value?.defaultFolder.orEmpty(), onDismiss = { openFolderDialog = false }, onOpen = { vm.openWorkspace(it); openFolderDialog = false; closeDrawer() })
     }
     deleting?.let { p ->
         AlertDialog(
@@ -236,14 +236,14 @@ private fun SessionRow(s: Session, selected: Boolean, onClick: () -> Unit, onDel
 }
 
 @Composable
-private fun OpenFolderDialog(onDismiss: () -> Unit, onOpen: (String) -> Unit) {
-    var path by remember { mutableStateOf("") }
+private fun OpenFolderDialog(initial: String, onDismiss: () -> Unit, onOpen: (String) -> Unit) {
+    var path by remember { mutableStateOf(initial) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Open folder") },
         text = {
             Column {
-                Text("Absolute path on the server (or in Termux), e.g. /home/me/project.", style = MaterialTheme.typography.bodyMedium)
+                Text("Absolute path on the server (or in Termux), e.g. /home/me/project. ~ is the home folder.", style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(path, { path = it }, singleLine = true, label = { Text("Path") }, modifier = Modifier.fillMaxWidth())
             }

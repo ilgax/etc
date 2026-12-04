@@ -218,9 +218,11 @@ class AppViewModel @Inject constructor(
         _tab.value = Tab.Chat
         workspaceJob = viewModelScope.launch {
             try {
-                val ws = connections.workspace(conn, p)
-                _workspace.value = WorkspaceUi.Open(p, ws)
-                repo.get(conn.profile.id)?.let { repo.upsert(it.withRecentWorkspace(p)) }
+                val abs = conn.resolveFolder(p) // `~` forms become absolute; the Termux default is created
+                if (abs != p) _workspace.value = WorkspaceUi.Opening(abs)
+                val ws = connections.workspace(conn, abs)
+                _workspace.value = WorkspaceUi.Open(abs, ws)
+                repo.get(conn.profile.id)?.let { repo.upsert(it.withRecentWorkspace(abs)) }
                 ws.sessions.value.firstOrNull()?.let { selectSession(it.id) }
             } catch (e: CancellationException) {
                 throw e

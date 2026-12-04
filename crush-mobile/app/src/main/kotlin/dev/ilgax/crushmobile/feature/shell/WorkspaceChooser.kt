@@ -33,16 +33,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 @Composable
 fun WorkspaceChooser(vm: AppViewModel) {
     val profile by vm.selectedProfile.collectAsStateWithLifecycle()
-    var path by remember { mutableStateOf("") }
+    var path by remember(profile?.id) { mutableStateOf(profile?.defaultFolder.orEmpty()) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Open a folder", style = MaterialTheme.typography.titleLarge)
         Text(
-            "Crush works on a folder of the machine you connected to. Enter its absolute path.",
+            "Crush works on a folder of the machine you connected to. Press Open, or enter an absolute path (~ is the home folder).",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         OutlinedTextField(
             path, { path = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Folder path") },
-            placeholder = { Text("/home/me/project") },
+            placeholder = { Text("~/projects or /home/me/project") },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
             keyboardActions = KeyboardActions(onGo = { if (path.isNotBlank()) vm.openWorkspace(path) }),
         )
