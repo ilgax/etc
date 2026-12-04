@@ -411,7 +411,7 @@ Wiring: the SSH channel's streams are wrapped as a `java.net.Socket` and given t
 
 ### API code
 
-| | **Generate from `openapi.json` (v0.104.0)** | **Hand-written** | **Hybrid** |
+| | **Generate from `openapi.json` (v0.105.0)** | **Hand-written** | **Hybrid** |
 |---|---|---|---|
 | Models (~70 endpoints, many types) | Always matches the pinned tag | Tedious, drift-prone | Generated |
 | SSE event union | Generators model this poorly | Clean sealed classes | Hand-written |
@@ -450,11 +450,11 @@ Wiring: the SSH channel's streams are wrapped as a `java.net.Socket` and given t
 | D12 | Crush install in Termux | **Official pinned `android/arm64` release binary**, downloaded by the app into Termux. No Node.js. | 2026-12-03 |
 | D14 | Remote modes | **Two**: R-A remote Crush (everything on the server) and R-B local Crush with remote execution (§5a). R-B approach pending. | 2026-12-03 |
 | D15 | Remote mode B | **Deferred.** Build local + R-A first. B6 depends on whether upstream accepts native remote workspaces. | 2026-12-03 |
-| D16 | Crush pin | **v0.104.0** (latest tag, 2026-11-27, commit `cb76d94`). Generate the client from that tag's `openapi.json`. | 2026-12-03 |
+| D16 | Crush pin | **v0.105.0** (released 2026-12-03, commit `b4d24ca9`). Generate the client from that tag's `openapi.json`. Supersedes v0.104.0 (2026-11-27, commit `cb76d94`), which was pinned on 2026-12-03. v0.105.0 adds `jobs/running`, `lsps/{lsp}/diagnostic-counts` and `agent/sessions/{sid}/model`, and no longer builds the agent when a workspace opens (call `POST /agent/init`). | 2026-12-04 |
 | D17 | App ID | **`dev.ilgax.crushmobile`** | 2026-12-03 |
 | D18 | Libraries | **SSH:** JSch (mwiede fork). **HTTP/SSE:** OkHttp 5 + okhttp-sse. **JSON:** kotlinx.serialization. **API code:** hybrid (models generated from Crush's Go `internal/proto` types, see D20; SSE events hand-written). **DI:** Hilt. | 2026-12-03 |
 | D19 | Terminal tab | **Yes, early** (first version). It shows the real Crush TUI over an SSH PTY channel, rendered with Termux's `terminal-emulator`/`terminal-view` libraries (Apache-2.0, a library dependency, not a fork). | 2026-12-03 |
-| D20 | API model source | **Generate Kotlin data classes from Crush's Go `internal/proto` structs** at the pinned tag, using a small Go generator in the repo. Reason: the v0.104.0 `openapi.json` (OpenAPI 3.2.1) has no `components`, inlines and duplicates every schema, omits the `/v1` prefix and contradicts the docs in places (e.g. marks `id` required on create-workspace). The spec is still used in tests to check route coverage. | 2026-12-03 |
+| D20 | API model source | **Generate Kotlin data classes from Crush's Go `internal/proto` structs** at the pinned tag, using a small Go generator in the repo. Reason: the `openapi.json` of the pinned tag (v0.105.0: OpenAPI 3.2.1) has no `components`, inlines and duplicates every schema, omits the `/v1` prefix and contradicts the docs in places (e.g. marks `id` required on create-workspace). The spec is still used in tests to check route coverage. | 2026-12-03 |
 | D13 | Shizuku | **Optional add-on**, auto-detected. If it's running, offer "Make Crush reliable" (phantom-process limit, battery whitelist for our app + Termux, permission grants). Otherwise show a manual guide. | 2026-12-03 |
 
 Implications:
