@@ -40,6 +40,7 @@ fun AppRoot(vm: AppViewModel = hiltViewModel()) {
                     }
                 }
                 PromptDialogs(vm.prompts)
+                dev.ilgax.crushmobile.crash.CrashDialog()
             }
         }
     }
