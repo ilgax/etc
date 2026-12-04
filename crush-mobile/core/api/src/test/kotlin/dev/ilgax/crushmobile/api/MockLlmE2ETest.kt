@@ -51,7 +51,7 @@ class MockLlmE2ETest {
         val api = s.api()
         val conn = WorkspaceConnection(api, s.events(), s.project.toString(), scope, permissionMode = "normal")
         val probe = EventProbe(conn, scope)
-        val ws = conn.open().also { api.initAgent(it.id) } // v0.105.0 no longer builds the agent at workspace open
+        val ws = conn.open()
         assertTrue(api.getAgent(ws.id).isReady, "agent not ready; server log:\n${s.log()}")
 
         val session = api.createSession(ws.id, "e2e")
@@ -92,7 +92,7 @@ class MockLlmE2ETest {
         val api = s.api()
         val conn = WorkspaceConnection(api, s.events(), s.project.toString(), scope, permissionMode = "normal")
         val probe = EventProbe(conn, scope)
-        val ws = conn.open().also { api.initAgent(it.id) } // v0.105.0 no longer builds the agent at workspace open
+        val ws = conn.open()
         val session = api.createSession(ws.id, "perm")
         conn.setCurrentSession(session.id) // permission prompts are routed to the viewed session
         api.sendPrompt(ws.id, session.id, runId = "run-tool-1", prompt = "write the marker file")
@@ -129,7 +129,7 @@ class MockLlmE2ETest {
         val api = s.api()
         val conn = WorkspaceConnection(api, s.events(), s.project.toString(), scope, permissionMode = "normal")
         val probe = EventProbe(conn, scope)
-        val ws = conn.open().also { api.initAgent(it.id) } // v0.105.0 no longer builds the agent at workspace open
+        val ws = conn.open()
         val session = api.createSession(ws.id, "deny")
         conn.setCurrentSession(session.id)
         api.sendPrompt(ws.id, session.id, "run-deny-1", "do it")
@@ -148,7 +148,7 @@ class MockLlmE2ETest {
             MockLlm.Reply.Text("ok")
         }
         val api = s.api()
-        val conn = WorkspaceConnection(api, s.events(), s.project.toString(), scope, permissionMode = "normal")
+        val conn = WorkspaceConnection(api, s.events(), s.project.toString(), scope, permissionMode = "normal", agentInit = AgentInit.None)
         val probe = EventProbe(conn, scope)
         val ws = conn.open()
         assertTrue(!api.getAgent(ws.id).isReady, "v0.105.0 builds the agent only on POST /agent/init")

@@ -23,6 +23,20 @@ class CrushIntegrationTest {
     private fun newServer(clientSpawned: Boolean = false) =
         TestCrushServer.create().also { server = it; it.start(clientSpawned) }
 
+    /** A server whose config has a (never contacted) provider: the agent cannot be built without one. */
+    private fun newServerWithProvider() = TestCrushServer.create().also {
+        server = it
+        it.writeCrushrc(
+            """
+            provider add mock --type completions --base-url "http://127.0.0.1:1/v1" --api-key dummy
+            model add mock/mock-model --name "Mock Model" --context-window 8000 --default-max-tokens 1000
+            model large mock/mock-model
+            model small mock/mock-model
+            """.trimIndent() + "\n",
+        )
+        it.start()
+    }
+
     @Test
     fun `version and health`() = runBlocking {
         val s = newServer()
@@ -125,5 +139,40 @@ class CrushIntegrationTest {
         assertTrue(ex.message!!.contains("LSP client not found"), ex.message)
         // Unknown workspace is also 404.
         assertThrows<WorkspaceNotFoundException> { runBlocking { api.runningJobs("does-not-exist", session.id) } }
+    }
+
+    @Test
+    fun `open inits the agent and agentInit None leaves it alone`() = runBlocking {
+        val s = newServerWithProvider()
+        val api = s.api()
+        val conn = WorkspaceConnection(api, s.events(), s.project.toString(), scope)
+        val ws = conn.open()
+        assertTrue(api.getAgent(ws.id).isReady, "agent not ready after open(); server log:\n${s.log()}")
+        conn.close()
+
+        server?.close()
+        val s2 = newServerWithProvider()
+        val conn2 = WorkspaceConnection(s2.api(), s2.events(), s2.project.toString(), scope, agentInit = AgentInit.None)
+        val ws2 = conn2.open()
+        assertTrue(!s2.api().getAgent(ws2.id).isReady)
+        conn2.close()
+    }
+
+    @Test
+    fun `re-open after the workspace is gone re-inits the agent`() = runBlocking {
+        val s = newServerWithProvider()
+        val conn = WorkspaceConnection(s.api(), s.events(), s.project.toString(), scope, backoffMs = { 200L })
+        val probe = EventProbe(conn, scope)
+        val first = conn.open()
+        assertTrue(s.api().getAgent(first.id).isReady)
+
+        s.kill()
+        s.start()
+
+        probe.await(60_000) { it as? CrushEvent.Reconnected }
+        val second = conn.workspace.value!!
+        assertNotEquals(first.id, second.id)
+        assertTrue(s.api().getAgent(second.id).isReady, "agent not re-initialised; server log:\n${s.log()}")
+        conn.close()
     }
 }
