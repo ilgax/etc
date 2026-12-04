@@ -79,6 +79,7 @@ to token-less servers fine (header ignored).
   token, a wrong token and the right token, including `SubscribeEvents`.
 - `go test ./internal/server/... ./internal/client/... ./internal/cmd/...
   ./internal/workspace/...`, `go vet`, `go build ./...` pass.
+- `golangci-lint run --new-from-rev=main ./internal/...`: 0 issues.
 
 ## Open questions for maintainers
 

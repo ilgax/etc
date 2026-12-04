@@ -1,4 +1,4 @@
-From 7e2b320c363a2833ecd359baa37a4d17f729f6f1 Mon Sep 17 00:00:00 2001
+From 0ba344de7bf38980e6d9374683e6c11ca269bcfb Mon Sep 17 00:00:00 2001
 From: Ilgax <ilgax@ilgax.dev>
 Date: Fri, 4 Dec 2026 14:12:07 +0000
 Subject: [PATCH 1/2] feat(server): optional bearer token authentication
@@ -26,7 +26,7 @@ the client sends it. Warn when listening on TCP without one.
 
 diff --git a/internal/client/auth_test.go b/internal/client/auth_test.go
 new file mode 100644
-index 00000000..08033d3d
+index 00000000..b2b4eb0c
 --- /dev/null
 +++ b/internal/client/auth_test.go
 @@ -0,0 +1,80 @@
@@ -46,7 +46,7 @@ index 00000000..08033d3d
 +// token required when it is not empty, and returns its address.
 +func startTCPServer(t *testing.T, token string) string {
 +	t.Helper()
-+	ln, err := net.Listen("tcp", "127.0.0.1:0")
++	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 +	require.NoError(t, err)
 +	srv := server.NewServer(nil, "tcp", ln.Addr().String())
 +	srv.SetAuthToken(token)
