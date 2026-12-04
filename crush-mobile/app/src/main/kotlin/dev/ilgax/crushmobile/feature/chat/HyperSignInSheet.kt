@@ -44,6 +44,10 @@ fun HyperSignInSheet(signIn: HyperSignIn, onClose: () -> Unit) {
     val state by signIn.state.collectAsState()
     // Closing while the credential is being stored would leave the chat half set up.
     val closable = state !is HyperSignInState.Saving
+    androidx.lifecycle.compose.LifecycleResumeEffect(signIn) {
+        signIn.onResume()
+        onPauseOrDispose { }
+    }
     LaunchedEffect(state) {
         if (state is HyperSignInState.Done) { delay(800); onClose() }
     }
@@ -100,7 +104,7 @@ private fun Waiting(s: HyperSignInState.Waiting, onCancel: () -> Unit) {
     Text(s.verificationUrl, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.outline, textAlign = TextAlign.Center)
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-        Text("Waiting for approval, expires in ${remaining / 60}:${"%02d".format(remaining % 60)}", style = MaterialTheme.typography.bodyMedium)
+        Text((if (s.offline) "Waiting for network" else "Waiting for approval") + ", expires in ${remaining / 60}:${"%02d".format(remaining % 60)}", style = MaterialTheme.typography.bodyMedium)
     }
     TextButton(onCancel) { Text("Cancel") }
 }
