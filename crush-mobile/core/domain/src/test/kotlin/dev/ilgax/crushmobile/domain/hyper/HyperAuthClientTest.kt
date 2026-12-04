@@ -33,7 +33,7 @@ class HyperAuthClientTest {
     }
     private val url = "http://127.0.0.1:${server.address.port}"
     private fun client(interval: Long = 5) =
-        HyperAuthClient(OkHttpClient(), "Crush (Pixel)", "install-1", url, pollIntervalMs = interval, now = { 1_000_000_000L })
+        HyperAuthClient(OkHttpClient(), "Crush (Pixel)", "install-1", url, pollIntervalMs = interval, now = { 1_000_000_000L }, retryDelayMs = 5, maxBackoffMs = 40)
 
     @AfterEach fun stop() = server.stop(0)
 
@@ -45,6 +45,7 @@ class HyperAuthClientTest {
         )
         seen += s
         val (code, body) = replies["${s.method} ${s.path}"]?.invoke(s) ?: (404 to "")
+        if (code == -1) { ex.close(); return }
         val bytes = body.toByteArray()
         ex.responseHeaders.add("Content-Type", "application/json")
         ex.sendResponseHeaders(code, if (bytes.isEmpty()) -1 else bytes.size.toLong())
@@ -163,6 +164,46 @@ class HyperAuthClientTest {
 
         replies["POST /token/introspect"] = { 200 to """{"active":false}""" }
         assertThrows<HyperAuthException> { client().complete(auth) }
+        Unit
+    }
+
+    /** Closes the connection without a response: what a blocked or dropped network looks like to OkHttp. */
+    private fun dropped(): Pair<Int, String> = -1 to ""
+
+    @Test
+    fun `polling survives network failures and then succeeds`() = runBlocking {
+        var n = 0
+        replies["GET /device/auth/dc"] = { if (++n <= 3) dropped() else 200 to """{"refresh_token":"rt1"}""" }
+        val reach = CopyOnWriteArrayList<Boolean>()
+        assertEquals("rt1", client().pollForRefreshToken("dc", 30, onNetwork = { reach += it }))
+        assertTrue(reach.first() == false && reach.last() && reach.size >= 2, reach.toString())
+    }
+
+    @Test
+    fun `resume wakes the poll before the next tick`() = runBlocking {
+        replies["GET /device/auth/dc"] = { 200 to """{"refresh_token":"rt1"}""" }
+        val wake = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+        val c = client(interval = 60_000)
+        val job = async { c.pollForRefreshToken("dc", 120, wake) }
+        kotlinx.coroutines.delay(200)
+        assertEquals(0, seen.size)
+        wake.trySend(Unit)
+        assertEquals("rt1", kotlinx.coroutines.withTimeout(5_000) { job.await() })
+    }
+
+    @Test
+    fun `exchange and introspect are retried on network failure but a rejection is not`() = runBlocking {
+        var ex = 0
+        var ix = 0
+        replies["POST /token/exchange"] = { if (++ex < 3) dropped() else 200 to """{"access_token":"at","expires_in":60}""" }
+        replies["POST /token/introspect"] = { if (++ix < 2) dropped() else 200 to """{"active":true}""" }
+        assertEquals("at", client().finish("rt1").accessToken)
+        assertTrue(ex >= 3 && ix >= 2, "$ex $ix")
+
+        var rej = 0
+        replies["POST /token/exchange"] = { rej++; 401 to """{"error":"invalid_grant"}""" }
+        assertThrows<HyperAuthException> { client().finish("rt1") }
+        assertEquals(1, rej)
         Unit
     }
 }

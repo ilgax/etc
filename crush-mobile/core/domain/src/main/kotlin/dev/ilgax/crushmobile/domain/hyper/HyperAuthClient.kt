@@ -4,7 +4,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -51,7 +53,10 @@ internal data class PollResponse(
 internal data class Introspection(val active: Boolean = false)
 
 /** The sign-in failed or was refused (`error_description` from Hyper, or an HTTP failure). */
-public class HyperAuthException(message: String, cause: Throwable? = null) : IOException(message, cause)
+public open class HyperAuthException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+/** The network failed (no DNS, timeout, reset), as opposed to Hyper answering. Worth retrying. */
+public class HyperNetworkException(message: String, cause: Throwable? = null) : HyperAuthException(message, cause)
 
 /**
  * Hyper's OAuth device flow, mirroring Crush v0.105.0 `internal/oauth/hyper/device.go` call for
@@ -69,6 +74,8 @@ public class HyperAuthClient(
     baseUrl: String = DEFAULT_BASE_URL,
     private val pollIntervalMs: Long = POLL_INTERVAL_MS,
     private val now: () -> Long = System::currentTimeMillis,
+    private val retryDelayMs: Long = RETRY_DELAY_MS,
+    private val maxBackoffMs: Long = MAX_BACKOFF_MS,
 ) {
     private val base = baseUrl.trimEnd('/')
     private val http = client.newBuilder().callTimeout(30, TimeUnit.SECONDS).build()
@@ -86,20 +93,39 @@ public class HyperAuthClient(
     /**
      * `PollForToken`: `GET /device/auth/{device_code}` every [pollIntervalMs] (5 s) until the
      * refresh token appears or [expiresIn] seconds pass. `authorization_pending` keeps polling;
-     * any other error ends with its `error_description`.
+     * any other Hyper error ends with its `error_description` (Crush has no `slow_down` case, so
+     * that is fatal too). Unlike Crush, a failed network (the phone blocks background traffic
+     * while the browser is in front) is not fatal: polling continues with backoff and
+     * [onNetwork] is told whether the last attempt reached Hyper. Anything sent to [wake] (the
+     * app coming back to the foreground) polls at once instead of waiting for the next tick.
      */
-    public suspend fun pollForRefreshToken(deviceCode: String, expiresIn: Int): String {
+    public suspend fun pollForRefreshToken(
+        deviceCode: String,
+        expiresIn: Int,
+        wake: ReceiveChannel<Unit>? = null,
+        onNetwork: (reachable: Boolean) -> Unit = {},
+    ): String {
         try {
-            return withTimeout(expiresIn * 1000L) { pollUntilToken(deviceCode) }
+            return withTimeout(expiresIn * 1000L) { pollUntilToken(deviceCode, wake, onNetwork) }
         } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
             throw HyperAuthException("The sign-in code expired. Start again.", e)
         }
     }
 
-    private suspend fun pollUntilToken(deviceCode: String): String {
+    private suspend fun pollUntilToken(deviceCode: String, wake: ReceiveChannel<Unit>?, onNetwork: (Boolean) -> Unit): String {
+        var failures = 0
         while (true) {
-            delay(pollIntervalMs)
-            val r = pollOnce(deviceCode)
+            val wait = (pollIntervalMs shl failures.coerceAtMost(6)).coerceAtMost(maxOf(maxBackoffMs, pollIntervalMs))
+            if (wake == null) delay(wait) else withTimeoutOrNull(wait) { wake.receive() }
+            val r = try {
+                pollOnce(deviceCode)
+            } catch (e: HyperNetworkException) {
+                failures++
+                onNetwork(false)
+                continue
+            }
+            failures = 0
+            onNetwork(true)
             if (r.refreshToken.isNotEmpty()) return r.refreshToken
             if (r.error != "authorization_pending") throw HyperAuthException(r.errorDescription.ifEmpty { r.error })
         }
@@ -142,11 +168,29 @@ public class HyperAuthClient(
      * Runs the whole flow after [initiate]: poll, exchange, introspect. Returns the credential
      * the TUI hands to `SetProviderAPIKey`.
      */
-    public suspend fun complete(auth: DeviceAuth): OAuthToken {
-        val refresh = pollForRefreshToken(auth.deviceCode, auth.expiresIn)
-        val token = exchange(refresh)
-        if (!isActive(token.accessToken)) throw HyperAuthException("Hyper reports the new token as inactive")
+    public suspend fun complete(
+        auth: DeviceAuth,
+        wake: ReceiveChannel<Unit>? = null,
+        onNetwork: (reachable: Boolean) -> Unit = {},
+    ): OAuthToken = finish(pollForRefreshToken(auth.deviceCode, auth.expiresIn, wake, onNetwork))
+
+    /** Exchange and introspect for [refreshToken], retrying a few times when the network fails. */
+    public suspend fun finish(refreshToken: String): OAuthToken {
+        val token = retrying { exchange(refreshToken) }
+        if (!retrying { isActive(token.accessToken) }) throw HyperAuthException("Hyper reports the new token as inactive")
         return token
+    }
+
+    private suspend fun <T> retrying(block: suspend () -> T): T {
+        var attempt = 1
+        while (true) {
+            try {
+                return block()
+            } catch (e: HyperNetworkException) {
+                if (attempt++ >= RETRIES) throw e
+                delay(retryDelayMs * attempt)
+            }
+        }
     }
 
     private fun request(path: String): Request.Builder =
@@ -159,7 +203,7 @@ public class HyperAuthClient(
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {
-            throw HyperAuthException("$what: ${e.message}", e)
+            throw HyperNetworkException("$what: ${e.message ?: e.javaClass.simpleName}", e)
         }
     }
 
@@ -175,6 +219,9 @@ public class HyperAuthClient(
     public companion object {
         public const val DEFAULT_BASE_URL: String = "https://hyper.charm.land"
         public const val POLL_INTERVAL_MS: Long = 5_000
+        private const val RETRY_DELAY_MS: Long = 1_000
+        private const val MAX_BACKOFF_MS: Long = 15_000
+        private const val RETRIES: Int = 4
         private val JSON = "application/json".toMediaType()
     }
 }
