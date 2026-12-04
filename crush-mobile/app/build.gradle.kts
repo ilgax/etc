@@ -61,6 +61,8 @@ dependencies {
     implementation(libs.androidx.hilt.navigation.compose)
     implementation(libs.markdown.m3)
     implementation(libs.markdown.code)
+    implementation(libs.termux.terminal.view)
+    implementation(libs.termux.terminal.emulator)
 
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)

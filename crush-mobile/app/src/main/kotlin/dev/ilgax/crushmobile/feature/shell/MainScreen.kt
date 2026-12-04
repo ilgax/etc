@@ -30,6 +30,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -124,7 +125,9 @@ fun MainScreen(vm: AppViewModel) {
                         )
                         is ConnectionState.Failed -> FailureView(vm, profile!!.id, cs.failure)
                         is ConnectionState.Connected -> when (tab) {
-                            Tab.Terminal -> TerminalScreen(profile!!)
+                            Tab.Terminal -> vm.liveConnections.collectAsStateWithLifecycle().value[profile!!.id]?.let { conn ->
+                                key(profile!!.id, workspace?.path) { TerminalScreen(conn, workspace?.path) }
+                            }
                             Tab.Chat -> ConnectedChat(vm, cs, workspace, chat, sessionId)
                         }
                     }
