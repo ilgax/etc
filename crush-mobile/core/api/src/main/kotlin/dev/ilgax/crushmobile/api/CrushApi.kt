@@ -274,6 +274,27 @@ public class CrushApi(
         )
     }
 
+    /**
+     * Selects the preferred [modelType] model with a full `config.SelectedModel` ([model], e.g. with
+     * reasoning effort and sampling options kept) in [scope], as the TUI's model dialog does.
+     */
+    public suspend fun setPreferredModel(workspaceId: String, scope: Int, modelType: String, model: JsonElement) {
+        call(
+            Route.SET_PREFERRED_MODEL, mapOf("id" to workspaceId),
+            body = buildJsonObject { put("scope", scope); put("model_type", modelType); put("model", model) }.toString(),
+        )
+    }
+
+    /** Stores a plain API key for [providerId] in [scope] (`SetProviderAPIKey` with a string, kind `string`). */
+    public suspend fun setProviderApiKey(workspaceId: String, scope: Int, providerId: String, apiKey: String) {
+        call(
+            Route.SET_PROVIDER_KEY, mapOf("id" to workspaceId),
+            body = buildJsonObject {
+                put("scope", scope); put("provider_id", providerId); put("kind", "string"); put("api_key", JsonPrimitive(apiKey))
+            }.toString(),
+        )
+    }
+
     /** Asks the server to refresh the stored OAuth token of [providerId] (`RefreshOAuthToken`). */
     public suspend fun refreshOAuthToken(workspaceId: String, providerId: String) {
         call(

@@ -74,6 +74,9 @@ public class SettingsController(private val backend: ConfigBackend) {
     public suspend fun removeRaw(key: String, restart: Restart = Restart.None): Boolean =
         write(restart) { backend.remove(_scope.value, key) }
 
+    /** Runs another write call (preferred model, provider key, ...), then refetches; errors go to [error] like any write. */
+    public suspend fun perform(restart: Restart = Restart.None, block: suspend () -> Unit): Boolean = write(restart, block)
+
     private suspend fun write(restart: Restart, block: suspend () -> Unit): Boolean = try {
         block()
         backend.refresh()

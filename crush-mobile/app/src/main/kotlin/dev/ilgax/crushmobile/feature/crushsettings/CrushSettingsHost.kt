@@ -109,6 +109,9 @@ fun CrushSettingsHost(session: WorkspaceSession, startArea: String?, onBack: () 
     fun back() { if (route.size > 1) route.removeAt(route.lastIndex) else onBack() }
     BackHandler(onBack = ::back)
     val env = SettingsEnv(session, scope, expanded, vm::toggle, config) { route += it }
+    val app: dev.ilgax.crushmobile.feature.shell.AppViewModel = hiltViewModel()
+    val signIn by app.hyperSignIn.collectAsStateWithLifecycle()
+    signIn?.let { dev.ilgax.crushmobile.feature.chat.HyperSignInSheet(it, onClose = app::closeHyperSignIn) }
     val current = route.last()
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -203,7 +206,7 @@ private fun areaSummary(a: SettingsArea) = when (a) {
 private fun AreaPage(area: SettingsArea, env: SettingsEnv) {
     when (area) {
         SettingsArea.Permissions -> PermissionsPage(env)
-        SettingsArea.Models -> Text("Models & providers")
+        SettingsArea.Models -> ModelsPage(env)
         SettingsArea.McpSkills -> Text("MCP & skills")
         SettingsArea.Options -> OptionsPage(env)
     }
@@ -212,7 +215,7 @@ private fun AreaPage(area: SettingsArea, env: SettingsEnv) {
 @Composable
 private fun EntityPage(route: String, env: SettingsEnv, back: () -> Unit) {
     val (_, id, name) = route.split('/', limit = 3).let { Triple(it[0], it[1], it.getOrElse(2) { "" }) }
-    OptionsEntityPage(id, name, env, back)
+    if (id == SettingsCatalog.provider.id) ProviderPage(name, env, back) else OptionsEntityPage(id, name, env, back)
 }
 
 @Composable
@@ -241,9 +244,13 @@ private fun SearchPage(env: SettingsEnv, reveal: (String) -> Unit) {
  * button that expands in place; [expandKey] names the state, [forceOpen] opens it for search.
  */
 @Composable
-fun TieredBody(specs: List<SettingsScreenSpec>, keys: List<String>, env: SettingsEnv, expandKey: String, more: (@Composable () -> Unit)? = null, primaryExtra: (@Composable () -> Unit)? = null) {
+fun TieredBody(
+    specs: List<SettingsScreenSpec>, keys: List<String>, env: SettingsEnv, expandKey: String,
+    more: (@Composable () -> Unit)? = null, primaryExtra: (@Composable () -> Unit)? = null,
+    override: (Setting) -> RowActions? = { null },
+) {
     val open = env.isExpanded(expandKey) || specs.any { env.isExpanded(it.id) }
-    specs.forEach { sc -> sc.settings.filter { it.tier == Tier.Primary }.forEach { SettingRow(it, env.actions(it, keys)) } }
+    specs.forEach { sc -> sc.settings.filter { it.tier == Tier.Primary }.forEach { SettingRow(it, override(it) ?: env.actions(it, keys)) } }
     primaryExtra?.invoke()
     val rest = specs.map { sc -> sc to sc.groups.map { g -> g to g.settings.filter { it.tier == Tier.More } }.filter { it.second.isNotEmpty() } }.filter { it.second.isNotEmpty() }
     if (rest.isNotEmpty() || more != null) {
@@ -252,7 +259,7 @@ fun TieredBody(specs: List<SettingsScreenSpec>, keys: List<String>, env: Setting
             rest.forEach { (sc, groups) ->
                 groups.forEach { (g, items) ->
                     SectionLabel(if (specs.size > 1) "${sc.title}: ${g.title}" else g.title)
-                    items.forEach { SettingRow(it, env.actions(it, keys)) }
+                    items.forEach { SettingRow(it, override(it) ?: env.actions(it, keys)) }
                 }
             }
             more?.invoke()

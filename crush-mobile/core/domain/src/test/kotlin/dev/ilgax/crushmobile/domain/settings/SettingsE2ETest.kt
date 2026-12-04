@@ -96,6 +96,14 @@ class SettingsE2ETest {
         val models = runBlocking { api.first.getWorkspaceConfig(api.second) }.jsonObject["models"]!!.jsonObject
         assertEquals("m1", models["large"]!!.jsonObject["model"]!!.jsonPrimitive.content)
         assertNotNull(json(globalFile(s))["providers"]!!.jsonObject["mock"])
+        // Project scope: the model with its options, and a string API key, land in .crush/crush.json.
+        runBlocking {
+            api.first.setPreferredModel(api.second, 1, "small", buildJsonObject { put("provider", "mock"); put("model", "m1"); put("max_tokens", 500) })
+            api.first.setProviderApiKey(api.second, 1, "mock", "sk-project")
+        }
+        val proj = json(projectFile(s))
+        assertEquals("500", proj["models"]!!.jsonObject["small"]!!.jsonObject["max_tokens"]!!.jsonPrimitive.content)
+        assertEquals("sk-project", proj["providers"]!!.jsonObject["mock"]!!.jsonObject["api_key"]!!.jsonPrimitive.content)
         val providers = runBlocking { api.first.getProviders(api.second) }
         // GET providers lists the catalog (Hyper first, with Prism); custom providers live in the config.
         val first = (providers as JsonArray).first().jsonObject
