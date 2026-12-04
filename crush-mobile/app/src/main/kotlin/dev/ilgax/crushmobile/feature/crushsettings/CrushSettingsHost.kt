@@ -207,7 +207,7 @@ private fun AreaPage(area: SettingsArea, env: SettingsEnv) {
     when (area) {
         SettingsArea.Permissions -> PermissionsPage(env)
         SettingsArea.Models -> ModelsPage(env)
-        SettingsArea.McpSkills -> Text("MCP & skills")
+        SettingsArea.McpSkills -> McpSkillsPage(env)
         SettingsArea.Options -> OptionsPage(env)
     }
 }
@@ -215,7 +215,11 @@ private fun AreaPage(area: SettingsArea, env: SettingsEnv) {
 @Composable
 private fun EntityPage(route: String, env: SettingsEnv, back: () -> Unit) {
     val (_, id, name) = route.split('/', limit = 3).let { Triple(it[0], it[1], it.getOrElse(2) { "" }) }
-    if (id == SettingsCatalog.provider.id) ProviderPage(name, env, back) else OptionsEntityPage(id, name, env, back)
+    when (id) {
+        SettingsCatalog.provider.id -> ProviderPage(name, env, back)
+        SettingsCatalog.mcpServer.id -> McpServerPage(name, env, back)
+        else -> OptionsEntityPage(id, name, env, back)
+    }
 }
 
 @Composable
