@@ -129,7 +129,7 @@ fun CrushSettingsHost(session: WorkspaceSession, startArea: String?, onBack: () 
                     current == "home" -> Home(env)
                     current == "search" -> SearchPage(env, vm::open)
                     current.startsWith("area/") -> AreaPage(SettingsArea.valueOf(current.removePrefix("area/")), env)
-                    current.startsWith("entity/") -> EntityPage(current, env)
+                    current.startsWith("entity/") -> EntityPage(current, env, ::back)
                 }
             }
         }
@@ -205,13 +205,14 @@ private fun AreaPage(area: SettingsArea, env: SettingsEnv) {
         SettingsArea.Permissions -> PermissionsPage(env)
         SettingsArea.Models -> Text("Models & providers")
         SettingsArea.McpSkills -> Text("MCP & skills")
-        SettingsArea.Options -> Text("Options & LSP")
+        SettingsArea.Options -> OptionsPage(env)
     }
 }
 
 @Composable
-private fun EntityPage(route: String, env: SettingsEnv) {
-    Text(route)
+private fun EntityPage(route: String, env: SettingsEnv, back: () -> Unit) {
+    val (_, id, name) = route.split('/', limit = 3).let { Triple(it[0], it[1], it.getOrElse(2) { "" }) }
+    OptionsEntityPage(id, name, env, back)
 }
 
 @Composable

@@ -1,6 +1,11 @@
 package dev.ilgax.crushmobile.feature.crushsettings
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -70,6 +75,7 @@ fun SettingRow(setting: Setting, actions: RowActions, modifier: Modifier = Modif
     Column(modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         when {
             setting.control == Control.Managed -> ReadOnlyValue(label, current, f.description)
+            setting.control == Control.Theme -> ThemeRow(label, f.description, current, f.default, actions)
             f.type == FieldType.Boolean -> BooleanRow(label, f.description, setting.control == Control.Inverted, current, f.default, actions)
             f.type == FieldType.String && f.enum.isNotEmpty() -> ChoiceRow(label, f.description, f.enum, current, f.default, actions)
             f.type == FieldType.Integer || f.type == FieldType.Number ->
@@ -229,4 +235,31 @@ private fun JsonRow(label: String, help: String, v: JsonElement?, actions: RowAc
             TextButton({ text = stored; err = null }) { Text("Cancel") }
         }
     }
+}
+
+/** The theme picker: each built-in theme with a swatch strip of its own palette, so the choice can be judged before saving. */
+@Composable
+private fun ThemeRow(label: String, help: String, v: JsonElement?, default: String?, actions: RowActions) {
+    val dflt = default?.let { runCatching { Json.parseToJsonElement(it) }.getOrNull() }?.let { (it as? JsonPrimitive)?.contentOrNull }
+    val cur = (v as? JsonPrimitive)?.contentOrNull ?: dflt
+    Header(label, help, actions)
+    dev.ilgax.crushmobile.theme.CrushThemes.names.forEach { name ->
+        val p = dev.ilgax.crushmobile.theme.ThemeResolver.resolve(name)
+        Row(
+            Modifier.fillMaxWidth().clickable { actions.write(JsonPrimitive(name)) }.padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            androidx.compose.material3.RadioButton(cur == name, { actions.write(JsonPrimitive(name)) })
+            Row(
+                Modifier.background(androidx.compose.ui.graphics.Color(p.bgBase), RoundedCornerShape(8.dp)).padding(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                listOf(p.primary, p.secondary, p.accent, p.success, p.error, p.fgBase).forEach {
+                    Spacer(Modifier.size(14.dp).background(androidx.compose.ui.graphics.Color(it), CircleShape))
+                }
+            }
+            Text(if (name == dflt) "$name (default)" else name, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+    if (v != null && cur !in dev.ilgax.crushmobile.theme.CrushThemes.names) Caption("Custom theme: $cur")
 }
