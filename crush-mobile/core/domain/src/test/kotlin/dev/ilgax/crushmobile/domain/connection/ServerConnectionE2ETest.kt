@@ -116,6 +116,44 @@ class ServerConnectionE2ETest {
     private fun connection(p: ConnectionProfile, d: ConnectionDeps) = ServerConnection(p, d, scope).also { conns += it }
 
     @Test
+    fun `restart crush stops the server, starts a new one and the workspace can be reopened (D45)`() = runBlocking<Unit> {
+        val e = env()
+        val c = connection(profile(e), deps(e, Prompter()))
+        c.connect()
+        val ws = withTimeout(60_000) { c.openWorkspace(e.project.toString()) }
+        val before = pidOf(e)
+        assertNotNull(before)
+        assertEquals(listOf(ws.path), c.openPaths())
+
+        val paths = withTimeout(60_000) { c.restartServer() }
+        assertEquals(listOf(ws.path), paths)
+        assertTrue(c.openPaths().isEmpty(), "the old workspaces are closed")
+        assertInstanceOf(ConnectionState.Connected::class.java, c.state.value)
+        val after = pidOf(e)
+        assertNotNull(after)
+        assertTrue(before != after, "a new server process is running ($before -> $after)")
+        assertEquals(1, pidsOf(e).size, "no stray server is left")
+
+        val again = withTimeout(60_000) { c.openWorkspace(paths.single()) }
+        assertNotNull(again.workspace.value)
+    }
+
+    @Test
+    fun `the global config path comes from the server's own environment (D43)`() = runBlocking<Unit> {
+        val e = env()
+        val c = connection(profile(e), deps(e, Prompter()))
+        c.connect()
+        val loc = CrushServerLauncher(c.transport, e.socket.toString(), e.crushBin, emptyMap()).globalConfigLocation(c.socketPath!!)
+        assertEquals(e.home.resolve(".local/share/crush/crush.json").toString(), loc.path)
+        assertTrue(loc.fromServer)
+    }
+
+    private fun pidsOf(e: Env): List<String> =
+        ProcessBuilder("pgrep", "-f", "server --host unix://${e.socket}").start().inputStream.bufferedReader().readLines().filter { it.isNotBlank() }
+
+    private fun pidOf(e: Env): String? = pidsOf(e).firstOrNull()
+
+    @Test
     fun `starts crush over ssh, opens a workspace and chats state is reachable`() = runBlocking<Unit> {
         val e = env()
         val prompter = Prompter()
