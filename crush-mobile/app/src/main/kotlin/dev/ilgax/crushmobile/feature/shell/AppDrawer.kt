@@ -84,7 +84,7 @@ fun AppDrawer(vm: AppViewModel, closeDrawer: () -> Unit) {
                     val state = conn?.state?.collectAsStateWithLifecycle()?.value ?: ConnectionState.Disconnected
                     ConnectionRow(
                         p, state, selected = p.id == selected,
-                        onClick = { vm.selectProfile(p.id); if (p.id == selected && state is ConnectionState.Connected) Unit else Unit },
+                        onClick = { vm.selectProfile(p.id); closeDrawer() },
                         onEdit = { vm.navigate(Screen.EditConnection(p.id)); closeDrawer() },
                         onTermuxSetup = { vm.navigate(Screen.TermuxSetup); closeDrawer() },
                         onDisconnect = { vm.disconnect(p.id) },
@@ -113,7 +113,7 @@ fun AppDrawer(vm: AppViewModel, closeDrawer: () -> Unit) {
     }
 
     if (openFolderDialog) {
-        OpenFolderDialog(initial = vm.selectedProfile.value?.defaultFolder.orEmpty(), onDismiss = { openFolderDialog = false }, onOpen = { vm.openWorkspace(it); openFolderDialog = false; closeDrawer() })
+        OpenFolderDialog(initial = vm.defaultFolder.value, onDismiss = { openFolderDialog = false }, onOpen = { vm.openWorkspace(it); openFolderDialog = false; closeDrawer() })
     }
     deleting?.let { p ->
         AlertDialog(
