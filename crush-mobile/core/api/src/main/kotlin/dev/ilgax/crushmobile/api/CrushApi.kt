@@ -55,6 +55,7 @@ public enum class Route(public val method: String, public val template: String) 
     CREATE_WORKSPACE("POST", "/v1/workspaces"),
     GET_WORKSPACE("GET", "/v1/workspaces/{id}"),
     DELETE_WORKSPACE("DELETE", "/v1/workspaces/{id}"),
+    GET_WORKSPACE_CONFIG("GET", "/v1/workspaces/{id}/config"),
     SET_CURRENT_SESSION("POST", "/v1/workspaces/{id}/current-session"),
     EVENTS("GET", "/v1/workspaces/{id}/events"),
     LIST_SESSIONS("GET", "/v1/workspaces/{id}/sessions"),
@@ -139,6 +140,13 @@ public class CrushApi(
 
     public suspend fun getWorkspace(id: String): Workspace =
         call(Route.GET_WORKSPACE, mapOf("id" to id), serializer = Workspace.serializer())
+
+    /**
+     * The resolved workspace configuration (Go `config.Config`) as raw JSON; the app reads
+     * `options.tui.active_theme` and the provider/model selection from it.
+     */
+    public suspend fun getWorkspaceConfig(id: String): kotlinx.serialization.json.JsonElement =
+        call(Route.GET_WORKSPACE_CONFIG, mapOf("id" to id), serializer = kotlinx.serialization.json.JsonElement.serializer())
 
     /** Releases this client's claim on one workspace (the event stream should be closed first). */
     public suspend fun deleteWorkspace(id: String, clientId: String) {

@@ -1,0 +1,196 @@
+package dev.ilgax.crushmobile.domain.termux
+
+import dev.ilgax.crushmobile.domain.profile.ConnectionProfile
+
+/**
+ * The shell scripts the onboarding runs inside Termux (L2, D11/D12). They are plain POSIX sh,
+ * idempotent, and print progress lines; they rely only on Termux's `$HOME` and `$PREFIX`, so
+ * the JVM tests run them against scratch directories.
+ *
+ * The scripts are `$$"""` strings: a single `$` is shell, `$$name` is Kotlin.
+ */
+public object TermuxScripts {
+    public const val TERMUX_PACKAGE: String = "com.termux"
+    public const val TERMUX_PREFIX: String = "/data/data/com.termux/files/usr"
+    public const val TERMUX_HOME: String = "/data/data/com.termux/files/home"
+    public const val TERMUX_BASH: String = "$TERMUX_PREFIX/bin/bash"
+
+    /** The Crush release we install (D12, pinned like D16). */
+    public const val CRUSH_VERSION: String = "0.105.0"
+    public const val RELEASE_BASE: String = "https://github.com/charmbracelet/crush/releases/download/v$CRUSH_VERSION"
+    public const val CRUSH_ASSET: String = "crush_${CRUSH_VERSION}_Android_arm64.tar.gz"
+
+    /** Private directory in Termux's home that holds everything the app sets up. */
+    public const val APP_DIR_REL: String = ".crush-mobile"
+
+    /** Crush binary inside Termux, as the profile's `crushCommand`. */
+    public const val CRUSH_COMMAND: String = "~/$APP_DIR_REL/bin/crush"
+
+    /** What the user must put into `~/.termux/termux.properties` so apps may run commands. */
+    public const val ALLOW_EXTERNAL_APPS_COMMAND: String =
+        "mkdir -p ~/.termux && echo 'allow-external-apps=true' >> ~/.termux/termux.properties && termux-reload-settings"
+
+    /** Reports user name, architecture and what is already installed / running, as `key=value` lines. */
+    public val probe: String = $$"""
+        APP="$HOME/.crush-mobile"
+        echo "user=$(id -un)"
+        echo "arch=$(uname -m)"
+        echo "sshd=$(command -v sshd >/dev/null 2>&1 && echo 1 || echo 0)"
+        echo "curl=$(command -v curl >/dev/null 2>&1 && echo 1 || echo 0)"
+        if [ -x "$APP/bin/crush" ]; then echo "crush=$("$APP/bin/crush" --version 2>/dev/null | head -n 1)"; else echo "crush="; fi
+        if [ -f "$APP/sshd.pid" ] && kill -0 "$(cat "$APP/sshd.pid")" 2>/dev/null; then echo "sshd_running=1"; else echo "sshd_running=0"; fi
+    """.trimIndent()
+
+    /** Installs OpenSSH and the download tools. */
+    public val installPackages: String = $$"""
+        set -e
+        export DEBIAN_FRONTEND=noninteractive
+        echo "Updating package lists"
+        pkg update -y -o Dpkg::Options::=--force-confold
+        echo "Installing openssh, curl, tar"
+        pkg install -y -o Dpkg::Options::=--force-confold openssh curl tar
+        echo "packages ok"
+    """.trimIndent()
+
+    /** The `sshd_config` of the app's own sshd (D11); `@APP@` and `@PREFIX@` are filled in by the script. */
+    public fun sshdConfig(port: Int = ConnectionProfile.TERMUX_PORT): String = """
+        # Written by Crush Mobile. A separate sshd, not your own: loopback only, key only.
+        Port $port
+        ListenAddress 127.0.0.1
+        HostKey @APP@/ssh_host_ecdsa_key
+        PidFile @APP@/sshd.pid
+        AuthorizedKeysFile @APP@/authorized_keys
+        AuthenticationMethods publickey
+        PubkeyAuthentication yes
+        PasswordAuthentication no
+        KbdInteractiveAuthentication no
+        PermitRootLogin no
+        StrictModes yes
+        AllowTcpForwarding no
+        AllowStreamLocalForwarding yes
+        AllowAgentForwarding no
+        X11Forwarding no
+        PermitTTY yes
+        PrintMotd no
+        LogLevel ERROR
+        Subsystem sftp @PREFIX@/libexec/sftp-server
+    """.trimIndent() + "\n"
+
+    /**
+     * Writes the sshd config, the authorized key (only [publicKeyLine], the app's key) and, once,
+     * the sshd host key. [publicKeyLine] is a public key: it is safe to embed.
+     */
+    public fun writeSshConfig(publicKeyLine: String, port: Int = ConnectionProfile.TERMUX_PORT): String {
+        require(publicKeyLine.none { it == '\n' || it == '\'' }) { "unexpected characters in the public key" }
+        val cfg = sshdConfig(port).trimEnd().replace("\n", "\n            ")
+        return $$"""
+            set -e
+            APP="$HOME/.crush-mobile"
+            mkdir -p "$APP/bin"
+            chmod 700 "$APP"
+            printf '%s\n' 'no-agent-forwarding,no-X11-forwarding,no-user-rc $$publicKeyLine' > "$APP/authorized_keys"
+            chmod 600 "$APP/authorized_keys"
+            if [ ! -f "$APP/ssh_host_ecdsa_key" ]; then
+              echo "Generating the sshd host key"
+              ssh-keygen -q -t ecdsa -b 256 -N '' -f "$APP/ssh_host_ecdsa_key"
+            fi
+            cat > "$APP/sshd_config.in" <<'CFG_EOF'
+            $$cfg
+            CFG_EOF
+            sed -e "s|@APP@|$APP|g" -e "s|@PREFIX@|${PREFIX:-/usr}|g" "$APP/sshd_config.in" > "$APP/sshd_config"
+            sshd -t -f "$APP/sshd_config"
+            echo "hostkey=$(cut -d' ' -f1,2 "$APP/ssh_host_ecdsa_key.pub")"
+            echo "ssh config ok"
+        """.trimIndent()
+    }
+
+    /**
+     * Downloads the pinned Crush release and installs it after verifying its SHA-256 against the
+     * release's own `checksums.txt` (exit 3 on a mismatch or a missing entry). [base] is
+     * overridden by tests with a `file://` directory.
+     */
+    public fun installCrush(base: String = RELEASE_BASE, asset: String = CRUSH_ASSET): String = $$"""
+        set -eu
+        APP="$HOME/.crush-mobile"
+        BASE='$$base'
+        ASSET='$$asset'
+        mkdir -p "$APP/bin"
+        TMP="$(mktemp -d)"
+        trap 'cd /; rm -rf "$TMP"' EXIT
+        cd "$TMP"
+        echo "Downloading checksums.txt"
+        curl -fsSL -o checksums.txt "$BASE/checksums.txt"
+        echo "Downloading $ASSET"
+        curl -fsSL -o "$ASSET" "$BASE/$ASSET"
+        WANT="$(awk -v a="$ASSET" '$2 == a { print $1 }' checksums.txt)"
+        if [ -z "$WANT" ] || [ "$(printf '%s\n' "$WANT" | wc -l)" -ne 1 ]; then
+          echo "No checksum for $ASSET in checksums.txt" >&2
+          exit 3
+        fi
+        GOT="$(sha256sum "$ASSET" | awk '{ print $1 }')"
+        if [ "$WANT" != "$GOT" ]; then
+          echo "Checksum mismatch for $ASSET: expected $WANT, got $GOT" >&2
+          exit 3
+        fi
+        echo "Checksum verified ($GOT)"
+        tar -xzf "$ASSET"
+        BIN="$(find . -type f -name crush | head -n 1)"
+        [ -n "$BIN" ] || { echo "crush binary not found in the archive" >&2; exit 4; }
+        install -m 755 "$BIN" "$APP/bin/crush.new"
+        mv -f "$APP/bin/crush.new" "$APP/bin/crush"
+        "$APP/bin/crush" --version
+        echo "crush ok"
+    """.trimIndent()
+
+    /** Starts the app's sshd and `crush server` (each only when not running). */
+    public val startServices: String = $$"""
+        set -e
+        APP="$HOME/.crush-mobile"
+        SOCK="$APP/crush.sock"
+        if command -v termux-wake-lock >/dev/null 2>&1; then termux-wake-lock || true; fi
+        if [ -f "$APP/sshd.pid" ] && kill -0 "$(cat "$APP/sshd.pid")" 2>/dev/null; then
+          echo "sshd already running"
+        else
+          rm -f "$APP/sshd.pid"
+          sshd -f "$APP/sshd_config"
+          echo "sshd started"
+        fi
+        if [ -S "$SOCK" ] && [ -f "$APP/server.pid" ] && kill -0 "$(cat "$APP/server.pid")" 2>/dev/null; then
+          echo "crush server already running"
+        else
+          rm -f "$SOCK"
+          nohup "$APP/bin/crush" server --host "unix://$SOCK" >> "$APP/server.log" 2>&1 < /dev/null &
+          echo "$!" > "$APP/server.pid"
+          i=0
+          while [ ! -S "$SOCK" ] && [ $i -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
+          if [ ! -S "$SOCK" ]; then echo "crush server did not create its socket; log:" >&2; tail -n 15 "$APP/server.log" >&2; exit 5; fi
+          echo "crush server started"
+        fi
+    """.trimIndent()
+
+    /** Parses the `key=value` lines printed by [probe]. */
+    public fun parseProbe(stdout: String): TermuxProbe {
+        val kv = stdout.lineSequence()
+            .mapNotNull { l -> l.indexOf('=').takeIf { it > 0 }?.let { l.substring(0, it) to l.substring(it + 1).trim() } }
+            .toMap()
+        return TermuxProbe(
+            user = kv["user"].orEmpty(), arch = kv["arch"].orEmpty(), sshdInstalled = kv["sshd"] == "1",
+            curlInstalled = kv["curl"] == "1", crushVersion = kv["crush"]?.takeIf { it.isNotBlank() },
+            sshdRunning = kv["sshd_running"] == "1",
+        )
+    }
+}
+
+/** What the onboarding learned about the Termux environment. */
+public data class TermuxProbe(
+    val user: String,
+    val arch: String,
+    val sshdInstalled: Boolean,
+    val curlInstalled: Boolean,
+    /** First line of `crush --version`, or null when our copy is not installed. */
+    val crushVersion: String?,
+    val sshdRunning: Boolean,
+) {
+    /** The official Android release is arm64 only. */
+    val archSupported: Boolean get() = arch == "aarch64" || arch == "arm64"
+}
