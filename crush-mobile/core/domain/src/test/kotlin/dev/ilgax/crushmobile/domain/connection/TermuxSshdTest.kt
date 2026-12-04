@@ -112,7 +112,14 @@ class TermuxSshdTest {
         assertTrue("restarting" in restart.stdout, restart.stdout)
 
         // The root cause of the phone bug: with "no", sshd denies the unix-socket forward.
-        assertTrue(!healthy(transport()), "AllowTcpForwarding no must block the socket forward")
+        val t = transport()
+        assertTrue(!healthy(t), "AllowTcpForwarding no must block the socket forward")
+        val sock = app.resolve("crush.sock").toString()
+        val refused = assertThrows<ServerUnreachableException> {
+            runBlocking { CrushServerLauncher(t, sock, "x").ensureStarted(sock, { "refused" }) { healthy(t) } }
+        }
+        assertTrue("AllowStreamLocalForwarding" in refused.message!! && "Last check: refused" in refused.message!!, refused.message)
+        assertEquals(0, asUser("[ -S '$sock' ]").exit, "the live server's socket must not be removed")
         assertEquals(serverPid, Files.readString(app.resolve("server.pid")).trim())
         assertEquals(0, asUser("kill -0 $serverPid").exit)
 
@@ -135,5 +142,22 @@ class TermuxSshdTest {
         assertEquals(0, r.exit, r.stderr)
         assertTrue("crush server started" in r.stdout, r.stdout)
         assertTrue(asUser("kill -0 $old").exit != 0, "old server should be gone")
+    }
+
+    @Test
+    fun `a socket without a live server is stale and gets replaced`() {
+        setup()
+        assertEquals(0, asUser(TermuxScripts.startServices).exit)
+        val old = Files.readString(app.resolve("server.pid")).trim()
+        assertEquals(0, asUser("kill -9 $old; sleep 0.5; [ -S '${app.resolve("crush.sock")}' ]").exit, "socket file should survive a kill -9")
+        val t = transport()
+        val sock = app.resolve("crush.sock").toString()
+        val launcher = CrushServerLauncher(
+            t, sock, app.resolve("bin/crush").toString(),
+            env = mapOf("HOME" to home.toString(), "XDG_CONFIG_HOME" to "$home/.config", "XDG_DATA_HOME" to "$home/.local/share", "CRUSH_DISABLE_METRICS" to "1"),
+            startTimeoutMs = 20_000,
+        )
+        runBlocking { launcher.ensureStarted(sock) { healthy(t) } }
+        assertTrue(healthy(t))
     }
 }

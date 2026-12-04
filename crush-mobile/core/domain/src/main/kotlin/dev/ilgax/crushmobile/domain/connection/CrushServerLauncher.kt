@@ -34,7 +34,24 @@ internal class CrushServerLauncher(
 
     /** Starts the server unless [isUp] already finds one; returns once the socket appears. */
     suspend fun ensureStarted(socket: String, lastHealthError: () -> String? = { null }, isUp: suspend () -> Boolean) {
-        if (socketExists(socket) && isUp()) return
+        if (socketExists(socket)) {
+            if (isUp()) return
+            // A socket that does not answer is only stale when no live `crush server` owns it:
+            // sshd answers a refused forward and a dead socket alike (D33), and deleting the
+            // socket of a live server would orphan it.
+            if (liveServerPid(socket) != null) {
+                val deadline = System.currentTimeMillis() + 5_000 // it may just be starting up
+                while (System.currentTimeMillis() < deadline) {
+                    delay(300)
+                    if (isUp()) return
+                }
+                throw ServerUnreachableException(
+                    "Crush is running but the app can't reach its socket: the SSH server may be refusing the forward " +
+                        "(AllowStreamLocalForwarding / AllowTcpForwarding), or Crush isn't answering." +
+                        (lastHealthError()?.let { "\nLast check: $it" }.orEmpty()),
+                )
+            }
+        }
         progress("Starting Crush on the server")
         val crush = expandable(crushCommand, "crush command")
         val check = sh("$PATH_PREFIX command -v $crush >/dev/null 2>&1")
@@ -51,6 +68,18 @@ internal class CrushServerLauncher(
         throw ServerStartException("The server did not come up in ${startTimeoutMs / 1000}s." + why + if (log.isNotEmpty()) "\n\nServer log:\n$log" else "")
     }
 
+    /**
+     * PID of a live `crush server --host unix://<socket>` (matched on the resolved path and on the
+     * profile's own spelling), found by scanning the cmdline files under /proc in POSIX sh: `pgrep` may be
+     * missing. The patterns travel on stdin so this script's own command line cannot match.
+     */
+    private suspend fun liveServerPid(socket: String): String? {
+        val p1 = "server --host unix://$socket"
+        val p2 = "server --host unix://${socketPath.trim()}"
+        val r = transport.run("sh -c " + shellQuote(FIND_SERVER_SCRIPT), 15_000, stdin = "$p1\n$p2\n".toByteArray())
+        return r.stdout.trim().takeIf { r.ok && it.isNotEmpty() }
+    }
+
     private fun logFile(socket: String) = socket.substringBeforeLast('/', ".") + "/server.log"
 
     private fun startScript(socket: String, crush: String): String {
@@ -65,6 +94,17 @@ internal class CrushServerLauncher(
     }
 
     companion object {
+        /** Reads two patterns from stdin; prints the pid of the first process whose command line contains one. */
+        private val FIND_SERVER_SCRIPT = $$"""
+            read -r p1; read -r p2
+            for f in /proc/[0-9]*/cmdline; do
+              pid=${f#/proc/}; pid=${pid%/cmdline}
+              cmd=$(tr '\0' ' ' < "$f" 2>/dev/null) || continue
+              case "$cmd" in *"$p1"*|*"$p2"*) echo "$pid"; exit 0;; esac
+            done
+            exit 1
+        """.trimIndent()
+
         // Non-interactive SSH shells rarely have the user's PATH additions.
         const val PATH_PREFIX = "export PATH=\"\$HOME/.local/bin:\$HOME/go/bin:/usr/local/bin:\$PATH\";"
 

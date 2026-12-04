@@ -29,6 +29,9 @@ public sealed class ConnectionFailure(public val title: String, public val detai
             "binary in this connection's settings.",
     )
 
+    /** A live Crush owns the socket but the app cannot talk to it (forwarding refused, or no answer). */
+    public class ServerUnreachable(detail: String) : ConnectionFailure("Cannot reach the Crush server", detail)
+
     public class ServerStartFailed(detail: String) : ConnectionFailure("Could not start the Crush server", detail)
     public class Network(detail: String) : ConnectionFailure("Cannot reach the server", detail)
     public class Other(detail: String) : ConnectionFailure("Connection failed", detail)
@@ -40,6 +43,7 @@ public sealed class ConnectionFailure(public val title: String, public val detai
             is SshAuthCancelledException -> AuthCancelled()
             is SshAuthFailedException -> AuthFailed(t.message ?: "Authentication failed.")
             is CrushNotInstalledException -> CrushNotInstalled(t.command)
+            is ServerUnreachableException -> ServerUnreachable(t.message.orEmpty())
             is ServerStartException -> ServerStartFailed(t.message ?: "The server did not start.")
             is CrushApiException -> Other(t.message ?: "The server answered with an error.")
             is IOException -> Network(t.message ?: t.javaClass.simpleName)
@@ -49,4 +53,5 @@ public sealed class ConnectionFailure(public val title: String, public val detai
 }
 
 internal class CrushNotInstalledException(val command: String) : IOException("crush not found: $command")
+internal class ServerUnreachableException(message: String) : IOException(message)
 internal class ServerStartException(message: String) : IOException(message)
