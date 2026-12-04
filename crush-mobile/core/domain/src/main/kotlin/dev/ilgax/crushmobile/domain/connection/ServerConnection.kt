@@ -114,7 +114,7 @@ public class ServerConnection(
                 newPassword[0]?.let { pw -> deps.secrets.savePassword(profile.id, pw) }
                 val api = CrushApi(t.okHttpClient())
                 _state.value = ConnectionState.Connecting("Looking for the Crush server")
-                launcher.ensureStarted(socket) { isUp(api) }
+                launcher.ensureStarted(socket, { lastHealthError }) { isUp(api) }
                 val version = api.version()
                 transportOrNull = t; apiOrNull = api; eventsOrNull = CrushEvents(t.okHttpClient()); socketPath = socket
                 _state.value = ConnectionState.Connected(version, versionWarning(version))
@@ -134,9 +134,14 @@ public class ServerConnection(
         }
     }
 
+    @Volatile private var lastHealthError: String? = null
+
     private suspend fun isUp(api: CrushApi): Boolean {
         repeat(2) { i ->
-            try { api.health(); return true } catch (e: IOException) { if (i == 0) kotlinx.coroutines.delay(500) }
+            try { api.health(); return true } catch (e: IOException) {
+                lastHealthError = e.message ?: e.javaClass.simpleName
+                if (i == 0) kotlinx.coroutines.delay(500)
+            }
         }
         return false
     }

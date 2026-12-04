@@ -66,7 +66,8 @@ public object TermuxScripts {
         KbdInteractiveAuthentication no
         PermitRootLogin no
         StrictModes yes
-        AllowTcpForwarding no
+        # `no` would also block the unix-socket forward the app uses to reach Crush (D32).
+        AllowTcpForwarding local
         AllowStreamLocalForwarding yes
         AllowAgentForwarding no
         X11Forwarding no
@@ -142,22 +143,43 @@ public object TermuxScripts {
         echo "crush ok"
     """.trimIndent()
 
-    /** Starts the app's sshd and `crush server` (each only when not running). */
+    /**
+     * Starts the app's sshd and `crush server`. sshd is restarted (only the one recorded in
+     * `sshd.pid`) when its config changed since it was started, so a fixed config takes effect on
+     * existing installs. A `crush server` is only replaced when its socket is gone, and the old
+     * process recorded in `server.pid` is stopped first so no strays are left.
+     */
     public val startServices: String = $$"""
         set -e
         APP="$HOME/.crush-mobile"
         SOCK="$APP/crush.sock"
+        alive() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null; }
+        # Stops a pid we recorded, but only when it still looks like the process we started.
+        stop_pid() {
+          p="$1"; want="$2"
+          alive "$p" || return 0
+          if [ -r "/proc/$p/cmdline" ] && ! tr '\0' ' ' < "/proc/$p/cmdline" | grep -q "$want"; then return 0; fi
+          kill "$p" 2>/dev/null || true
+          i=0; while alive "$p" && [ $i -lt 25 ]; do sleep 0.2; i=$((i + 1)); done
+          if alive "$p"; then kill -9 "$p" 2>/dev/null || true; fi
+        }
         if command -v termux-wake-lock >/dev/null 2>&1; then termux-wake-lock || true; fi
-        if [ -f "$APP/sshd.pid" ] && kill -0 "$(cat "$APP/sshd.pid")" 2>/dev/null; then
+        CFG_SUM="$(cksum < "$APP/sshd_config")"
+        SSHD_PID="$(cat "$APP/sshd.pid" 2>/dev/null || true)"
+        if alive "$SSHD_PID" && [ "$(cat "$APP/sshd.applied" 2>/dev/null)" = "$CFG_SUM" ]; then
           echo "sshd already running"
         else
+          if alive "$SSHD_PID"; then echo "sshd configuration changed, restarting it"; stop_pid "$SSHD_PID" sshd; fi
           rm -f "$APP/sshd.pid"
-          sshd -f "$APP/sshd_config"
+          "$(command -v sshd)" -f "$APP/sshd_config"
+          printf '%s\n' "$CFG_SUM" > "$APP/sshd.applied"
           echo "sshd started"
         fi
-        if [ -S "$SOCK" ] && [ -f "$APP/server.pid" ] && kill -0 "$(cat "$APP/server.pid")" 2>/dev/null; then
+        SERVER_PID="$(cat "$APP/server.pid" 2>/dev/null || true)"
+        if [ -S "$SOCK" ] && alive "$SERVER_PID"; then
           echo "crush server already running"
         else
+          stop_pid "$SERVER_PID" crush
           rm -f "$SOCK"
           nohup "$APP/bin/crush" server --host "unix://$SOCK" >> "$APP/server.log" 2>&1 < /dev/null &
           echo "$!" > "$APP/server.pid"

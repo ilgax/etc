@@ -467,6 +467,7 @@ Wiring: the SSH channel's streams are wrapped as a `java.net.Socket` and given t
 | D29 | SSH keys | **Local Termux:** an app-generated Android Keystore key (non-exportable ECDSA P-256) signing through a custom JSch `Identity`. **Remote servers:** either an imported OpenSSH key (ed25519/rsa/ecdsa, optional passphrase, stored encrypted with a Keystore AES-GCM key) or the app's Keystore key, chosen per server. The app public key is shown in OpenSSH format with copy/share. | 2026-12-04 |
 | D30 | Passwords | When SSH password / keyboard-interactive is needed the app **prompts each time** with a "Remember" checkbox. Remembered passwords are encrypted with a Keystore AES-GCM key and can be forgotten in settings. (Completes D24.) | 2026-12-04 |
 | D31 | Chat Markdown | **mikepenz multiplatform-markdown-renderer** (m3 variant, plus its code-highlighting add-on), styled with the Crush palette. | 2026-12-04 |
+| D32 | Termux sshd forwarding | The app's own Termux sshd uses **`AllowTcpForwarding local`** (not `no`): OpenSSH also applies `AllowTcpForwarding` to `direct-streamlocal`, so `no` blocks the unix-socket forward to `crush server`, and `PermitOpen none` would too. Risk is small: only the app's Keystore key can log in and sshd listens on 127.0.0.1 only. Re-running setup restarts the app's sshd when its config changed. | 2026-12-04 |
 
 Implications:
 

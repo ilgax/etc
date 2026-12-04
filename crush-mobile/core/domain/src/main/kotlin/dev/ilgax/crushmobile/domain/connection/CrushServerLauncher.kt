@@ -33,7 +33,7 @@ internal class CrushServerLauncher(
     suspend fun socketExists(socket: String): Boolean = sh("[ -S ${shellQuote(socket)} ]").ok
 
     /** Starts the server unless [isUp] already finds one; returns once the socket appears. */
-    suspend fun ensureStarted(socket: String, isUp: suspend () -> Boolean) {
+    suspend fun ensureStarted(socket: String, lastHealthError: () -> String? = { null }, isUp: suspend () -> Boolean) {
         if (socketExists(socket) && isUp()) return
         progress("Starting Crush on the server")
         val crush = expandable(crushCommand, "crush command")
@@ -47,7 +47,8 @@ internal class CrushServerLauncher(
             delay(300)
         }
         val log = sh("tail -n 15 ${shellQuote(logFile(socket))} 2>/dev/null").stdout.trim()
-        throw ServerStartException("The server did not come up in ${startTimeoutMs / 1000}s." + if (log.isNotEmpty()) "\n\nServer log:\n$log" else "")
+        val why = lastHealthError()?.let { "\nLast check: $it" }.orEmpty()
+        throw ServerStartException("The server did not come up in ${startTimeoutMs / 1000}s." + why + if (log.isNotEmpty()) "\n\nServer log:\n$log" else "")
     }
 
     private fun logFile(socket: String) = socket.substringBeforeLast('/', ".") + "/server.log"
