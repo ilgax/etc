@@ -179,10 +179,9 @@ private fun ModelPickerDialog(choices: List<ModelChoice>, onDismiss: () -> Unit,
 @Composable
 private fun HyperCard(env: SettingsEnv, app: AppViewModel) {
     val signedIn = env.controller.value("providers.*.oauth", "hyper") != null
-    var note by remember { mutableStateOf<String?>(null) }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Charm Hyper (Prism)", style = MaterialTheme.typography.titleSmall)
+            Text("Charm Hyper", style = MaterialTheme.typography.titleSmall)
             Text(if (signedIn) "Signed in." else "Not signed in.", style = MaterialTheme.typography.bodyMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(app::startHyperSignIn) { Text(if (signedIn) "Sign in again" else "Sign in") }
@@ -197,15 +196,7 @@ private fun HyperCard(env: SettingsEnv, app: AppViewModel) {
                         }
                     }
                 }) { Text("Sign out") }
-                OutlinedButton({
-                    env.scope.launch {
-                        note = runCatching { env.session.withApi { a, id -> a.importCopilot(id) } }
-                            .fold({ if (it) "Copilot credentials imported." else "No Copilot credentials found on the Crush machine." }, { it.message })
-                        env.controller.perform(Restart.Agent) { }
-                    }
-                }) { Text("Import Copilot") }
             }
-            note?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         }
     }
 }
