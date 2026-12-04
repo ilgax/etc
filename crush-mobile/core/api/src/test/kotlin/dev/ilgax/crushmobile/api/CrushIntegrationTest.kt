@@ -54,8 +54,13 @@ class CrushIntegrationTest {
         // 404 with a plain-text body (unknown path) is passed through, not a JSON error.
         val raw = server!!.transport().okHttpClient().newCall(
             okhttp3.Request.Builder().url("http://crush/v1/nope").build(),
-        ).execute().use { api.mapError(it.code, it.body.string()) }
+        ).execute().use { api.mapError(null, it.code, it.body.string()) }
         assertEquals(404, raw.status)
+        assertTrue(raw is NotFoundException, "plain-text 404 is not a workspace 404: $raw")
+        // The same plain-text body on a workspace route is still not "workspace not found".
+        assertTrue(api.mapError(Route.GET_WORKSPACE, 404, "404 page not found") is NotFoundException)
+        // A 404 with the workspace message on a non-workspace route is not a workspace 404 either.
+        assertTrue(api.mapError(Route.HEALTH, 404, """{"message":"workspace not found"}""") is NotFoundException)
         // 409: no event stream attached yet.
         val ws = api.createWorkspace(server!!.project.toString(), java.util.UUID.randomUUID().toString())
         val cid = java.util.UUID.randomUUID().toString()
@@ -132,10 +137,11 @@ class CrushIntegrationTest {
         val session = api.createSession(ws.id, "jobs")
         // v0.105.0 answers a bare JSON number (not a list): 0 background shells.
         assertEquals(0, api.runningJobs(ws.id, session.id))
-        // An LSP that is not configured/started is a 404 "LSP client not found",
-        // which CrushApi maps to WorkspaceNotFoundException like every 404.
-        val ex = assertThrows<WorkspaceNotFoundException> { runBlocking { api.lspDiagnosticCounts(ws.id, "gopls") } }
+        // An LSP that is not configured/started is a 404 "LSP client not found": a NotFoundException,
+        // not a workspace 404.
+        val ex = assertThrows<NotFoundException> { runBlocking { api.lspDiagnosticCounts(ws.id, "gopls") } }
         assertEquals(404, ex.status)
+        assertEquals(Route.LSP_DIAGNOSTIC_COUNTS, ex.route)
         assertTrue(ex.message!!.contains("LSP client not found"), ex.message)
         // Unknown workspace is also 404.
         assertThrows<WorkspaceNotFoundException> { runBlocking { api.runningJobs("does-not-exist", session.id) } }
@@ -173,6 +179,43 @@ class CrushIntegrationTest {
         val second = conn.workspace.value!!
         assertNotEquals(first.id, second.id)
         assertTrue(s.api().getAgent(second.id).isReady, "agent not re-initialised; server log:\n${s.log()}")
+        conn.close()
+    }
+
+    @Test
+    fun `unknown session is not a workspace 404`() = runBlocking {
+        val s = newServer()
+        val api = s.api()
+        val ws = api.createWorkspace(s.project.toString(), java.util.UUID.randomUUID().toString())
+        // v0.105.0 answers an unknown session with 500 {"message":"sql: no rows in result set"}
+        // (handleError has no mapping for it), so there is no 404 to type; it must at least not be
+        // mistaken for a missing workspace.
+        val ex = assertThrows<CrushApiException> { runBlocking { api.getSession(ws.id, "nope") } }
+        assertEquals(500, ex.status)
+        assertTrue(ex !is WorkspaceNotFoundException && ex !is NotFoundException, "$ex")
+        assertTrue(ex.message!!.contains("no rows"), ex.message)
+    }
+
+    @Test
+    fun `reconnect does not re-open the workspace on non-workspace 404s`() = runBlocking {
+        val s = newServerWithProvider()
+        val api = s.api()
+        val conn = WorkspaceConnection(api, s.events(), s.project.toString(), scope, backoffMs = { 100L })
+        val ws = conn.open()
+        // withWorkspace re-opens only on WorkspaceNotFoundException: a NotFoundException passes through.
+        assertThrows<NotFoundException> {
+            runBlocking { conn.withWorkspace { api.lspDiagnosticCounts(it, "gopls") } }
+        }
+        assertEquals(ws.id, conn.workspace.value!!.id)
+        assertEquals(WorkspaceConnection.State.Connected, conn.state.value)
+        // ... while a real workspace 404 does re-open (server restarted: the old id is unknown).
+        s.kill()
+        s.start()
+        val deadline = System.currentTimeMillis() + 60_000
+        while (conn.workspace.value?.id.let { it == null || it == ws.id }) {
+            check(System.currentTimeMillis() < deadline) { "workspace not re-opened" }
+            kotlinx.coroutines.delay(100)
+        }
         conn.close()
     }
 }

@@ -72,7 +72,10 @@ public enum class Route(public val method: String, public val template: String) 
     LSP_DIAGNOSTIC_COUNTS("GET", "/v1/workspaces/{id}/lsps/{lsp}/diagnostic-counts"),
     GRANT_PERMISSION("POST", "/v1/workspaces/{id}/permissions/grant"),
     ANSWER_QUESTIONS("POST", "/v1/workspaces/{id}/questions/answer"),
-    CANCEL_QUESTIONS("POST", "/v1/workspaces/{id}/questions/cancel"),
+    CANCEL_QUESTIONS("POST", "/v1/workspaces/{id}/questions/cancel");
+
+    /** True for `/v1/workspaces/{id}...` (everything except creating a workspace). */
+    public val isWorkspaceScoped: Boolean get() = template.startsWith("/v1/workspaces/{id}")
 }
 
 /** Allowed values for [CrushApi.grantPermission]. */
@@ -240,8 +243,8 @@ public class CrushApi(
 
     /**
      * Diagnostic counts by severity for the LSP client named [lsp]. An unknown
-     * name answers 404, which surfaces as [WorkspaceNotFoundException] too (the
-     * message says "LSP client not found"); do not treat it as "workspace gone".
+     * name answers 404 "LSP client not found", which surfaces as [NotFoundException]
+     * (not [WorkspaceNotFoundException]: the workspace is fine).
      */
     public suspend fun lspDiagnosticCounts(workspaceId: String, lsp: String): LSPDiagnosticCounts =
         call(Route.LSP_DIAGNOSTIC_COUNTS, mapOf("id" to workspaceId, "lsp" to lsp), serializer = LSPDiagnosticCounts.serializer())
@@ -336,15 +339,23 @@ public class CrushApi(
         return withContext(Dispatchers.IO) {
             response.use { r ->
                 val text = r.body.string()
-                if (r.isSuccessful) text else throw mapError(r.code, text)
+                if (r.isSuccessful) text else throw mapError(route, r.code, text)
             }
         }
     }
 
-    internal fun mapError(status: Int, body: String): CrushApiException {
+    internal fun mapError(route: Route?, status: Int, body: String): CrushApiException {
         val msg = parseErrorMessage(body)
         return when (status) {
-            404 -> WorkspaceNotFoundException(msg, body)
+            404 ->
+                // Route AND message: the same 404 status is also used for "LSP client not found" and
+                // plain-text unknown paths. v0.105.0 backend.ErrWorkspaceNotFound is exactly
+                // "workspace not found", which is stable for the pinned tag (re-check on a bump).
+                if (route != null && route.isWorkspaceScoped && msg.contains(WORKSPACE_NOT_FOUND, ignoreCase = true)) {
+                    WorkspaceNotFoundException(msg, body)
+                } else {
+                    NotFoundException(route, msg, body)
+                }
             409 -> ConflictException(msg, body)
             503 -> ServerShuttingDownException(msg, body)
             else -> CrushApiException(status, msg, body)
@@ -363,6 +374,7 @@ public class CrushApi(
     }
 
     internal companion object {
+        const val WORKSPACE_NOT_FOUND = "workspace not found"
         val JSON = "application/json".toMediaType()
     }
 }
@@ -381,5 +393,5 @@ internal suspend fun Call.await(): Response = suspendCancellableCoroutine { cont
 }
 
 /** Extracts the error message from a Crush JSON error body (also used for SSE failures). */
-internal fun errorFromResponse(api: CrushApi, status: Int, body: String): CrushApiException = api.mapError(status, body)
+internal fun errorFromResponse(api: CrushApi, status: Int, body: String): CrushApiException = api.mapError(null, status, body)
 
