@@ -134,10 +134,13 @@ fun ObjectArrayEditor(
     title: (JsonObject) -> String, addLabel: String, newElement: () -> JsonObject, restart: Restart = Restart.Agent,
 ) {
     val prefix = "$arrayTemplate.[]."
-    val items = (env.controller.value(arrayTemplate, *keys.toTypedArray()) as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+    // The selected scope's own elements only (D43): the array is written whole, so the other scope's must not be copied in.
+    val items = (env.controller.ownValue(arrayTemplate, *keys.toTypedArray()) as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+    val inEffect = (env.controller.value(arrayTemplate, *keys.toTypedArray()) as? JsonArray)?.size ?: 0
     val arrayKey = ConfigPath.bind(arrayTemplate, *keys.toTypedArray())
     var editing by remember { mutableStateOf<Int?>(null) }
     fun save(list: List<JsonObject>) = env.scope.launch { env.controller.setRaw(arrayKey, JsonArray(list), restart) }
+    if (inEffect > items.size) Text("Also in effect from the other scope: ${inEffect - items.size}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     items.forEachIndexed { i, el ->
         Card(Modifier.fillMaxWidth().clickable { editing = i }) {
             Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {

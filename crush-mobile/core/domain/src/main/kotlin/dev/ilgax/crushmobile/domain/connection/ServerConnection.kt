@@ -231,9 +231,7 @@ public class ServerConnection(
         val paths = openPaths()
         val ws = synchronized(workspaces) { workspaces.toList().also { workspaces.clear() } }
         ws.forEach { runCatching { it.close() } }
-        val launcher = CrushServerLauncher(t, profile.socketPath, profile.crushCommand, deps.serverEnv) {
-            _state.value = ConnectionState.Connecting(it)
-        }
+        val launcher = CrushServerLauncher(t, profile.socketPath, profile.crushCommand, deps.serverEnv) // quiet: the state stays Connected for the screens
         try {
             if (profile.kind == ProfileKind.LocalTermux) {
                 val r = t.run("sh -c " + shellQuote(TermuxScripts.restartServer), 60_000)

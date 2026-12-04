@@ -37,6 +37,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import dev.ilgax.crushmobile.domain.settings.ConfigScope
 import dev.ilgax.crushmobile.domain.settings.Control
 import dev.ilgax.crushmobile.domain.settings.FieldType
 import dev.ilgax.crushmobile.domain.settings.Setting
@@ -51,9 +52,14 @@ import kotlinx.serialization.json.contentOrNull
 
 /** What a row needs to read and write one setting: the value source and the two write actions. */
 class RowActions(
+    /** The merged value Crush uses. */
     val value: JsonElement?,
     val write: (JsonElement) -> Unit,
     val reset: (() -> Unit)?,
+    /** What the selected scope's own file holds (D43); lists and maps are edited and written from this, never from [value]. */
+    val own: JsonElement? = value,
+    /** Which file the value comes from; null when unset or unknown. */
+    val origin: ConfigScope? = null,
 )
 
 /** Draft text of a number field to a JSON number (integers stay integers), or null if it is not one. */
@@ -95,10 +101,20 @@ private fun Caption(text: String) {
 }
 
 @Composable
+private fun OriginBadge(origin: ConfigScope?) {
+    if (origin == null) return
+    Text(
+        origin.badge, Modifier.padding(horizontal = 4.dp),
+        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary,
+    )
+}
+
+@Composable
 private fun Header(label: String, help: String, actions: RowActions) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-        actions.reset?.let { r -> if (actions.value != null) IconButton(r, Modifier.padding(0.dp)) { Icon(Icons.Filled.Refresh, "Reset $label to its default") } }
+        OriginBadge(actions.origin)
+        actions.reset?.let { r -> if (actions.own != null) IconButton(r, Modifier.padding(0.dp)) { Icon(Icons.Filled.Refresh, "Reset $label to its default") } }
     }
     Caption(help)
 }
@@ -119,10 +135,13 @@ private fun BooleanRow(label: String, help: String, inverted: Boolean, v: JsonEl
     val shown = if (inverted) !raw else raw
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.titleSmall)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(label, style = MaterialTheme.typography.titleSmall)
+                OriginBadge(actions.origin)
+            }
             Caption(help)
         }
-        actions.reset?.let { r -> if (v != null) IconButton(r) { Icon(Icons.Filled.Refresh, "Reset $label to its default") } }
+        actions.reset?.let { r -> if (actions.own != null) IconButton(r) { Icon(Icons.Filled.Refresh, "Reset $label to its default") } }
         Switch(shown, { on -> actions.write(JsonPrimitive(if (inverted) !on else on)) })
     }
 }
@@ -178,9 +197,12 @@ private fun TextValueRow(
 
 @Composable
 private fun ListRow(label: String, help: String, v: JsonElement?, actions: RowActions, default: String?) {
-    val items = (v as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList()
+    // Only this scope's own entries are listed and written back (D43): the other scope's stay in its file.
+    val items = (actions.own as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList()
+    val others = (v as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty().filter { it !in items }
     var add by remember { mutableStateOf("") }
     Header(label, help, actions)
+    if (others.isNotEmpty()) Caption("Also in effect from the other scope: " + others.joinToString())
     if (v == null && default != null) Caption("Default: " + (runCatching { Json.parseToJsonElement(default) as JsonArray }.getOrNull()?.joinToString { (it as JsonPrimitive).content } ?: default))
     items.forEachIndexed { i, s ->
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -198,11 +220,13 @@ private fun ListRow(label: String, help: String, v: JsonElement?, actions: RowAc
 
 @Composable
 private fun MapRow(label: String, help: String, v: JsonElement?, actions: RowActions) {
-    val entries = (v as? JsonObject)?.mapValues { (it.value as? JsonPrimitive)?.contentOrNull.orEmpty() } ?: emptyMap()
+    val entries = (actions.own as? JsonObject)?.mapValues { (it.value as? JsonPrimitive)?.contentOrNull.orEmpty() } ?: emptyMap()
+    val others = (v as? JsonObject)?.keys.orEmpty().filter { it !in entries }
     var key by remember { mutableStateOf("") }
     var value by remember { mutableStateOf("") }
     fun emit(m: Map<String, String>) = actions.write(JsonObject(m.mapValues { JsonPrimitive(it.value) }))
     Header(label, help, actions)
+    if (others.isNotEmpty()) Caption("Also in effect from the other scope: " + others.joinToString())
     entries.forEach { (k, vv) ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(k, Modifier.weight(0.4f), style = MaterialTheme.typography.bodyMedium)

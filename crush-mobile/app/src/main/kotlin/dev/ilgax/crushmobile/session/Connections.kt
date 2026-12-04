@@ -49,6 +49,13 @@ class Connections @Inject constructor(
         return ws
     }
 
+    /** Restarts the server of [connection] (D45); its cached workspaces are closed. Returns the paths that were open. */
+    suspend fun restartServer(connection: ServerConnection): List<String> {
+        val paths = connection.restartServer()
+        synchronized(workspaces) { workspaces.keys.removeAll { it.first == connection.profile.id } }
+        return paths
+    }
+
     suspend fun closeWorkspace(profileId: String, path: String) {
         synchronized(workspaces) { workspaces.remove(profileId to path) }?.close()
     }

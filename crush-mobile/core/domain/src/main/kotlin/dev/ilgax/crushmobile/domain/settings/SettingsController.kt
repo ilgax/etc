@@ -15,9 +15,9 @@ import kotlinx.serialization.json.longOrNull
 import java.io.IOException
 
 /** Where a change is saved (D40). [wire] is `config.Scope` as the server takes it. */
-public enum class ConfigScope(public val wire: Int, public val label: String, public val hint: String) {
-    Global(0, "Global", "Saved in Crush's global config; applies to every project."),
-    Project(1, "This project", "Saved in .crush/crush.json of this folder; applies only here."),
+public enum class ConfigScope(public val wire: Int, public val label: String, public val badge: String, public val hint: String) {
+    Global(0, "Global", "Global", "Saved in Crush's global config; applies to every project."),
+    Project(1, "This project", "Project", "Saved in .crush/crush.json of this folder; applies only here."),
 }
 
 /** What the controller needs from a workspace: its merged config and the two write calls. */

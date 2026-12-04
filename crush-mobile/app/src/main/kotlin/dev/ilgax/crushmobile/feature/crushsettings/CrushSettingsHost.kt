@@ -13,6 +13,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -28,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.listSaver
@@ -62,6 +64,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import javax.inject.Inject
 
 /** Which "Show more" sections are open (D42); lives as long as the app does, so it survives leaving and returning. */
@@ -80,6 +83,7 @@ class SettingsEnv(
     private val expandedKeys: Set<String>,
     private val toggleKey: (String) -> Unit,
     val config: JsonElement?,
+    val scopeFiles: Map<ConfigScope, JsonObject>,
     val navigate: (String) -> Unit,
 ) {
     val controller: SettingsController get() = session.settings
@@ -90,6 +94,8 @@ class SettingsEnv(
         controller.value(st.path, *keys.toTypedArray()),
         { v -> scope.launch { controller.set(st.path, keys, v, st.restart) } },
         { scope.launch { controller.remove(st.path, keys, st.restart) } },
+        own = controller.ownValue(st.path, *keys.toTypedArray()),
+        origin = controller.origin(st.path, *keys.toTypedArray()),
     )
 }
 
@@ -104,13 +110,28 @@ fun CrushSettingsHost(session: WorkspaceSession, startArea: String?, onBack: () 
     val expanded by vm.expanded.collectAsStateWithLifecycle()
     val config by session.settings.config.collectAsStateWithLifecycle()
     val cfgScope by session.settings.scope.collectAsStateWithLifecycle()
+    val scopeFiles by session.settings.scopeConfigs.collectAsStateWithLifecycle() // re-read by the rows: where each value comes from
+    LaunchedEffect(Unit) { session.settings.reloadScopes() }
     val error by session.settings.error.collectAsStateWithLifecycle()
     val pending by session.settings.pendingRestarts.collectAsStateWithLifecycle()
     fun back() { if (route.size > 1) route.removeAt(route.lastIndex) else onBack() }
     BackHandler(onBack = ::back)
-    val env = SettingsEnv(session, scope, expanded, vm::toggle, config) { route += it }
+    val env = SettingsEnv(session, scope, expanded, vm::toggle, config, scopeFiles) { route += it }
     val app: dev.ilgax.crushmobile.feature.shell.AppViewModel = hiltViewModel()
     val signIn by app.hyperSignIn.collectAsStateWithLifecycle()
+    val restarting by app.crushRestart.collectAsStateWithLifecycle()
+    restarting?.let { r ->
+        when (r) {
+            is dev.ilgax.crushmobile.feature.shell.AppViewModel.CrushRestart.Running -> AlertDialog(
+                onDismissRequest = {}, title = { Text("Restarting Crush") },
+                text = { Text("Stopping the server, starting it again and reopening your workspaces.") }, confirmButton = {},
+            )
+            is dev.ilgax.crushmobile.feature.shell.AppViewModel.CrushRestart.Failed -> AlertDialog(
+                onDismissRequest = app::dismissCrushRestart, title = { Text("Restart failed") }, text = { Text(r.message) },
+                confirmButton = { TextButton(app::dismissCrushRestart) { Text("OK") } },
+            )
+        }
+    }
     signIn?.let { dev.ilgax.crushmobile.feature.chat.HyperSignInSheet(it, onClose = app::closeHyperSignIn) }
     val current = route.last()
     Scaffold(
@@ -126,7 +147,7 @@ fun CrushSettingsHost(session: WorkspaceSession, startArea: String?, onBack: () 
         Column(Modifier.fillMaxSize().padding(padding)) {
             ScopeSwitch(cfgScope, session.settings::setScope)
             error?.let { Banner(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), kind = BannerKind.Error, onDismiss = session.settings::clearError) }
-            RestartBar(pending, env)
+            RestartBar(pending, env, app)
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 when {
                     current == "home" -> Home(env)
@@ -157,14 +178,21 @@ private fun ScopeSwitch(scope: ConfigScope, onChange: (ConfigScope) -> Unit) {
             }
         }
         Text(
-            scope.hint + " Shown values are the merged result of both.",
+            scope.hint + " Shown values are the merged result and say which file they come from; lists show this scope's own entries.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp),
         )
     }
 }
 
 @Composable
-private fun RestartBar(pending: Set<Restart>, env: SettingsEnv) {
+private fun RestartBar(pending: Set<Restart>, env: SettingsEnv, app: dev.ilgax.crushmobile.feature.shell.AppViewModel) {
+    var confirm by remember { mutableStateOf(false) }
+    if (confirm) AlertDialog(
+        onDismissRequest = { confirm = false }, title = { Text("Restart Crush?") },
+        text = { Text("Crush on the server stops and starts again. Running sessions are interrupted. The app reconnects and reopens its workspaces by itself.") },
+        confirmButton = { TextButton({ confirm = false; env.controller.consumeRestarts(Restart.Crush); app.restartCrush() }) { Text("Restart Crush") } },
+        dismissButton = { TextButton({ confirm = false }) { Text("Cancel") } },
+    )
     if (pending.isEmpty()) return
     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -174,6 +202,10 @@ private fun RestartBar(pending: Set<Restart>, env: SettingsEnv) {
                     when (r) {
                         Restart.Agent -> Button({ env.scope.launch { runCatching { env.session.withApi { a, id -> a.updateAgent(id) } }.onSuccess { env.controller.consumeRestarts(r) } } }) { Text("Restart agent") }
                         Restart.Lsp -> Button({ env.scope.launch { runCatching { env.session.withApi { a, id -> a.stopLsps(id) } }.onSuccess { env.controller.consumeRestarts(r) } } }) { Text("Restart") }
+                        Restart.Crush -> Row {
+                            TextButton({ env.controller.consumeRestarts(r) }) { Text("Dismiss") }
+                            Button({ confirm = true }) { Text("Restart Crush") }
+                        }
                         else -> TextButton({ env.controller.consumeRestarts(r) }) { Text("Dismiss") }
                     }
                 }

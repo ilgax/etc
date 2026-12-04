@@ -291,6 +291,52 @@ class AppViewModel @Inject constructor(
         ws.sessions.value.firstOrNull()?.let { selectSession(it.id) }
     }
 
+    /** "Restart Crush" (D45): null when idle, the line to show while the server restarts, or the failure. */
+    sealed interface CrushRestart {
+        data object Running : CrushRestart
+        data class Failed(val message: String) : CrushRestart
+    }
+    private val _crushRestart = MutableStateFlow<CrushRestart?>(null)
+    val crushRestart: StateFlow<CrushRestart?> = _crushRestart.asStateFlow()
+    fun dismissCrushRestart() { if (_crushRestart.value is CrushRestart.Failed) _crushRestart.value = null }
+
+    /**
+     * Restarts the Crush server of the selected connection, then reopens every workspace that was open
+     * and swaps the current one in place, so the settings screen carries on with the new session.
+     */
+    fun restartCrush() {
+        val conn = selectedConnection.value ?: return
+        if (_crushRestart.value is CrushRestart.Running) return
+        val current = _workspace.value?.path
+        _crushRestart.value = CrushRestart.Running
+        workspaceJob?.cancel(); chatJob?.cancel()
+        _chat.value?.stop()
+        _chat.value = null; _sessionId.value = null
+        workspaceJob = viewModelScope.launch {
+            try {
+                val paths = connections.restartServer(conn)
+                val open = (paths + listOfNotNull(current)).distinct()
+                var last: Throwable? = null
+                for (p in open) {
+                    try {
+                        if (p == current) openResolved(conn, p) else connections.workspace(conn, p)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        last = e
+                        if (p == current) _workspace.value = WorkspaceUi.Failed(p, e.message ?: e.javaClass.simpleName)
+                    }
+                }
+                _crushRestart.value = last?.let { CrushRestart.Failed("Crush restarted, but a workspace did not reopen: " + (it.message ?: it.javaClass.simpleName)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _workspace.value = current?.let { WorkspaceUi.Failed(it, e.message ?: e.javaClass.simpleName) }
+                _crushRestart.value = CrushRestart.Failed(e.message ?: e.javaClass.simpleName)
+            }
+        }
+    }
+
     fun closeWorkspace() {
         val conn = selectedConnection.value
         val path = _workspace.value?.path
