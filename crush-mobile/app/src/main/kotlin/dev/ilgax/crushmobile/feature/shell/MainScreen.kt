@@ -220,6 +220,7 @@ private fun ConnectedChat(
                 )
             }
         }
+        (workspace as? WorkspaceUi.Open)?.let { dev.ilgax.crushmobile.feature.chat.CredentialHost(it.session) }
     }
 }
 
