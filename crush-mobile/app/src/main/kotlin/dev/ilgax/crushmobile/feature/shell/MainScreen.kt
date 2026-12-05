@@ -26,6 +26,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import dev.ilgax.crushmobile.domain.profile.FolderLabels
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
@@ -93,25 +94,23 @@ fun MainScreen(vm: AppViewModel) {
                         IconButton({ scope.launch { drawer.open() } }) { Icon(Icons.Filled.Menu, "Open menu") }
                     },
                     title = {
+                        // D49: the session's title (live, so auto-titles and renames show at once), then folder and connection.
                         Column {
-                            Text(
-                                when {
-                                    ws != null -> ws.path.trimEnd('/').substringAfterLast('/').ifEmpty { "/" }
-                                    profile != null -> profile!!.name
-                                    else -> "Crush"
-                                },
-                                style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            )
-                            val sub = listOfNotNull(profile?.name.takeIf { ws != null }, sessionTitle).joinToString(" · ")
-                            if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (ws != null) {
+                                val folder = FolderLabels.of((profile?.recentWorkspaces.orEmpty() + ws.path).distinct())[ws.path] ?: ws.path
+                                Text(sessionTitle ?: "New session", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    listOfNotNull(folder, profile?.name).joinToString(" \u00b7 "),
+                                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
+                            } else {
+                                Text(profile?.name ?: "Crush", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     },
                     actions = {
                         if (profile != null && connState is ConnectionState.Connected) {
-                            SingleChoiceSegmentedButtonRow(Modifier.padding(end = 12.dp).width(168.dp)) {
-                                SegmentedButton(tab == Tab.Chat, { vm.selectTab(Tab.Chat) }, SegmentedButtonDefaults.itemShape(0, 2), icon = {}, label = { SegmentLabel("Chat") })
-                                SegmentedButton(tab == Tab.Terminal, { vm.selectTab(Tab.Terminal) }, SegmentedButtonDefaults.itemShape(1, 2), icon = {}, label = { SegmentLabel("Terminal") })
-                            }
+                            ModeSwitch(tab, vm::selectTab, Modifier.padding(end = 4.dp))
                         }
                     },
                 )
