@@ -148,7 +148,8 @@ public object ChatItems {
             }
         }
         return calls.mapNotNull { (c, messageId) ->
-            val label = parseInput(c.input).str("label") ?: return@mapNotNull null
+            // The server names the sub-agent it starts (the report carries that name), so the result's label wins over the asked-for one.
+            val label = parseInput(results[c.id]?.metadata.orEmpty()).str("label") ?: parseInput(c.input).str("label") ?: return@mapNotNull null
             val failed = results[c.id]?.isError == true
             if (failed) null else Dispatch(c.id, label, running = label !in reported, startedAtMs = c.startedAtMs, childSessionId = "$messageId\$\$${c.id}")
         }
@@ -251,7 +252,7 @@ public object ChatItems {
                 cm.parts.filterIsInstance<ContentPart.ToolCallPart>().map { tool(cm.id, it.value, sub, f, depth + 1) }
             }
         } else emptyList()
-        val label = if (call.name == AGENT_DISPATCH) input.str("label") else null
+        val label = if (call.name == AGENT_DISPATCH) meta.str("label") ?: input.str("label") else null
         return ToolItem(
             callId = call.id, name = call.name, summary = summary(call.name, input, call.input), status = status,
             input = prettyInput(call.input), output = result?.content?.takeIf { it.isNotBlank() } ?: live,

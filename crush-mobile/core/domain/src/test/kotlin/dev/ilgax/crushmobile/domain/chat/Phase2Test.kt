@@ -104,6 +104,17 @@ class Phase2Test {
         assertTrue(ChatItems.dispatches(failed).isEmpty())
     }
 
+    @Test fun `the server's name for a sub-agent matches its report`() {
+        val d = ContentPart.ToolCallPart(ToolCall(id = "c1", name = "agent_dispatch", input = """{"prompt":"p","label":"scan"}""", finished = true))
+        val res = ContentPart.ToolResultPart(ToolResult(toolCallId = "c1", content = "started", metadata = """{"label":"pepper-scan"}"""))
+        val msgs = listOf(msg("a", "assistant", 1, d), msg("t", "tool", 2, res))
+        assertEquals("pepper-scan", ChatItems.dispatches(msgs).single().label)
+        assertTrue(ChatItems.dispatches(msgs).single().running)
+        val done = msgs + msg("r", "user", 3, ContentPart.SubAgent(SubAgentReport(label = "pepper-scan", output = "ok")))
+        assertTrue(!ChatItems.dispatches(done).single().running)
+        assertEquals("a\$\$c1", ChatItems.dispatches(msgs).single().childSessionId)
+    }
+
     // ---- reducer ----------------------------------------------------------
 
     @Test fun `child session messages are kept only below a message we show and files fold by id`() {
