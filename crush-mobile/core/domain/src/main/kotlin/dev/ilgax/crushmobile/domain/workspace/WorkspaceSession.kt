@@ -140,11 +140,11 @@ public class WorkspaceSession internal constructor(
         runCatching { connection.withWorkspace { api.mcpPrompts(it) } }.getOrDefault(emptyList()),
     )
 
-    /** "Attach skill" (`attachSkill`): reads the skill and returns it as a markdown attachment named after the skill. */
+    /** "Attach skill" (`attachSkill`): reads the skill (the server sends its body base64 encoded) and returns it as a markdown attachment named after the skill. */
     public suspend fun skillAttachment(skill: SkillInfo, id: Long): PendingAttachment {
         val r = connection.withWorkspace { api.readSkill(it, skill.id) }
         val name = r.result.name.ifBlank { skill.name }
-        return PendingAttachment(id, name, "text/markdown", r.content.toByteArray(Charsets.UTF_8))
+        return PendingAttachment(id, name, "text/markdown", java.util.Base64.getDecoder().decode(r.content))
     }
 
     /** Renders an MCP prompt with its arguments into the text that is sent (`runMCPPrompt`). */
