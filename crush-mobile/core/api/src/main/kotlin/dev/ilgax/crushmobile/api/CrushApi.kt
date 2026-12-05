@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -480,7 +481,7 @@ public class CrushApi(
 
     /** The prompts waiting behind the running turn, oldest first. */
     public suspend fun queuedPrompts(workspaceId: String, sessionId: String): List<String> =
-        call(Route.PROMPTS_LIST, mapOf("id" to workspaceId, "sid" to sessionId), serializer = listSer())
+        call(Route.PROMPTS_LIST, mapOf("id" to workspaceId, "sid" to sessionId), serializer = listSer<String>().nullable).orEmpty()
 
     /** How many prompts are queued (`prompts/queued`). */
     public suspend fun queuedPromptCount(workspaceId: String, sessionId: String): Int =
@@ -492,11 +493,11 @@ public class CrushApi(
 
     /** The user's prompts of one session, for the composer's history (the TUI loads the newest 200). */
     public suspend fun sessionUserMessages(workspaceId: String, sessionId: String): List<Message> =
-        call(Route.SESSION_USER_MESSAGES, mapOf("id" to workspaceId, "sid" to sessionId), serializer = listSer())
+        call(Route.SESSION_USER_MESSAGES, mapOf("id" to workspaceId, "sid" to sessionId), serializer = listSer<Message>().nullable).orEmpty()
 
     /** The user's prompts across all sessions of the workspace. */
     public suspend fun allUserMessages(workspaceId: String): List<Message> =
-        call(Route.ALL_USER_MESSAGES, mapOf("id" to workspaceId), serializer = listSer())
+        call(Route.ALL_USER_MESSAGES, mapOf("id" to workspaceId), serializer = listSer<Message>().nullable).orEmpty()
 
     // ---- credential prompts (pinentry, SSH askpass) ------------------------
 
