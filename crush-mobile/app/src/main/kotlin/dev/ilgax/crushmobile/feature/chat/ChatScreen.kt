@@ -78,6 +78,7 @@ fun ChatScreen(
         ChatItems.build(state.messages, state.toolOutput, state.permissions)
     }
 
+    androidx.compose.runtime.CompositionLocalProvider(LocalWorkspaceRoot provides workspace.path) {
     Column(Modifier.fillMaxSize().imePadding()) {
         Box(Modifier.weight(1f)) {
             when {
@@ -108,6 +109,7 @@ fun ChatScreen(
         )
     }
 
+    }
     hyperSignIn?.let { HyperSignInSheet(it, onClose = onCloseSignIn) }
     state.permissions.firstOrNull()?.let { PermissionSheet(it, onAnswer = { a -> chat.grant(it, a) }) }
     state.question?.let { q ->
