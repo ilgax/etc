@@ -61,8 +61,14 @@ fun UserBubble(item: ChatItem.User) {
             color = MaterialTheme.colorScheme.primaryContainer,
         ) {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                item.attachments.forEach {
+                val imageNames = item.images.map { it.name }.toSet()
+                item.attachments.filter { it !in imageNames }.forEach {
                     Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (item.images.isNotEmpty()) {
+                    Row(Modifier.padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        item.images.forEach { UserImageThumb(it) }
+                    }
                 }
                 if (item.text.isNotBlank()) Text(item.text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
             }
@@ -255,6 +261,34 @@ fun ReportCard(item: ChatItem.Report) {
                     if (item.job) CodeBox(item.output.trimEnd(), maxHeight = 260.dp) else ChatMarkdown(item.output)
                 }
             }
+        }
+    }
+}
+
+/** An image the user attached, as a thumbnail; a tap opens it large (D53). */
+@Composable
+private fun UserImageThumb(img: dev.ilgax.crushmobile.domain.chat.UserImage) {
+    val thumb = androidx.compose.runtime.remember(img.data.length, img.name) { decodeImage(img.data, 256) }
+    var big by rememberSaveable(img.name, img.data.length) { mutableStateOf(false) }
+    if (thumb == null) {
+        Text(img.name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        return
+    }
+    androidx.compose.foundation.Image(
+        thumb, img.name, Modifier.size(88.dp).clip(RoundedCornerShape(10.dp)).clickable { big = true },
+        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+    )
+    if (big) ImageDialog(img.data, img.name) { big = false }
+}
+
+/** An image on the whole screen. */
+@Composable
+internal fun ImageDialog(base64: String, name: String, onClose: () -> Unit) {
+    val full = androidx.compose.runtime.remember(base64.length, name) { decodeImage(base64, 2048) }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onClose, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxWidth().clickable { onClose() }, color = Color.Black.copy(alpha = 0.9f), shape = RoundedCornerShape(12.dp)) {
+            if (full != null) androidx.compose.foundation.Image(full, name, Modifier.fillMaxWidth().padding(8.dp), contentScale = androidx.compose.ui.layout.ContentScale.Fit)
+            else Text("This image cannot be shown", Modifier.padding(24.dp), color = Color.White)
         }
     }
 }

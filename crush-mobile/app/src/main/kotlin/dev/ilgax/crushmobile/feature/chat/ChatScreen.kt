@@ -103,7 +103,7 @@ fun ChatScreen(
             state = state, enabled = agentError == null,
             model = state.model?.let { listOfNotNull(it.name, it.provider).joinToString(" · ") },
             cost = state.session?.cost?.takeIf { it > 0 },
-            onSend = chat::send, onStop = chat::stopOrClear, onClearQueue = chat::clearQueue,
+            onSend = chat::send, onStop = chat::stopOrClear, onClearQueue = chat::clearQueue, onWarn = chat::reportWarning,
             loadHistory = chat::history,
         )
     }

@@ -58,7 +58,7 @@ public class ChatController internal constructor(
     /** Stops following the session. */
     public fun stop() { job?.cancel() }
 
-    internal fun reportWarning(text: String) { _state.update { it.copy(error = text) } }
+    public fun reportWarning(text: String) { _state.update { it.copy(error = text) } }
 
     /** (Re)loads messages and the session's busy flag and model. */
     public suspend fun load() {
