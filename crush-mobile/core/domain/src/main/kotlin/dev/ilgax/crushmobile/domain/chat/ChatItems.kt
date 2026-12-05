@@ -137,24 +137,24 @@ public object ChatItems {
     /** Dispatched sub-agents of the transcript (`agent_dispatch` calls) with whether each still works, oldest first. */
     public fun dispatches(messages: List<Message>): List<Dispatch> {
         val reported = HashSet<String>()
-        val calls = ArrayList<Pair<ToolCall, Boolean>>()
+        val calls = ArrayList<Pair<ToolCall, String>>()
         val results = HashMap<String, ToolResult>()
         for (m in messages) for (p in m.parts) {
             when (p) {
                 is ContentPart.SubAgent -> if (p.value.job == null) reported += p.value.label
                 is ContentPart.ToolResultPart -> results[p.value.toolCallId] = p.value
-                is ContentPart.ToolCallPart -> if (p.value.name == AGENT_DISPATCH) calls += p.value to true
+                is ContentPart.ToolCallPart -> if (p.value.name == AGENT_DISPATCH) calls += p.value to m.id
                 else -> {}
             }
         }
-        return calls.mapNotNull { (c, _) ->
+        return calls.mapNotNull { (c, messageId) ->
             val label = parseInput(c.input).str("label") ?: return@mapNotNull null
             val failed = results[c.id]?.isError == true
-            if (failed) null else Dispatch(c.id, label, running = label !in reported, startedAtMs = c.startedAtMs)
+            if (failed) null else Dispatch(c.id, label, running = label !in reported, startedAtMs = c.startedAtMs, childSessionId = "$messageId\$\$${c.id}")
         }
     }
 
-    public data class Dispatch(val callId: String, val label: String, val running: Boolean, val startedAtMs: Long?)
+    public data class Dispatch(val callId: String, val label: String, val running: Boolean, val startedAtMs: Long?, val childSessionId: String)
 
     private class Ctx(
         messages: List<Message>,
