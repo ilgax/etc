@@ -106,7 +106,8 @@ class MockLlmE2ETest {
 
         assertTrue(api.grantPermission(ws.id, req, PermissionAction.ALLOW))
 
-        val note = probe.await { it as? CrushEvent.PermissionNotified }.notification
+        // The server also announces a notification for the request itself (granted=false); wait for the grant.
+        val note = probe.await { (it as? CrushEvent.PermissionNotified)?.takeIf { e -> e.notification.granted } }.notification
         assertTrue(note.granted)
         val done = probe.await { (it as? CrushEvent.RunCompleted)?.takeIf { e -> e.run.runId == "run-tool-1" } }
         assertTrue(done.run.error.isNullOrEmpty(), "run error: ${done.run.error}")
