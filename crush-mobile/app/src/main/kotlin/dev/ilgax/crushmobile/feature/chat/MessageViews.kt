@@ -231,3 +231,30 @@ fun TypingDots() {
         }
     }
 }
+
+/** What a detached sub-agent or a finished background job reported back (D53). */
+@Composable
+fun ReportCard(item: ChatItem.Report) {
+    var open by rememberSaveable(item.key) { mutableStateOf(false) }
+    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth().animateContentSize()) {
+        Column {
+            Row(Modifier.clickable { open = !open }.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(if (item.failed) Icons.Filled.Close else Icons.Filled.Check, null, Modifier.size(16.dp), tint = if (item.failed) MaterialTheme.colorScheme.error else MaterialTheme.crush.success)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(if (item.job) "Job report" else "Sub-agent report", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        listOfNotNull(item.label.ifBlank { null }, item.model).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Icon(if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, if (open) "Collapse" else "Expand", tint = MaterialTheme.colorScheme.outline)
+            }
+            if (open && item.output.isNotBlank()) {
+                Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
+                    if (item.job) CodeBox(item.output.trimEnd(), maxHeight = 260.dp) else ChatMarkdown(item.output)
+                }
+            }
+        }
+    }
+}

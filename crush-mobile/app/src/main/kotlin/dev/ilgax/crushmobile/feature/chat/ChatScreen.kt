@@ -139,6 +139,7 @@ private fun MessageList(items: List<ChatItem>, streaming: Boolean) {
             when (item) {
                 is ChatItem.User -> UserBubble(item)
                 is ChatItem.Assistant -> AssistantView(item)
+                is ChatItem.Report -> ReportCard(item)
             }
         }
     }
