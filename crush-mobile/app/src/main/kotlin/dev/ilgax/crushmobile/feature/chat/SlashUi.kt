@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -44,7 +44,7 @@ internal class SlashHost(
 
 /** The command list above the message box while the box holds `/` and a filter. [items] null means still loading. */
 @Composable
-internal fun SlashList(items: List<SlashCommand>?, onPick: (SlashCommand) -> Unit) {
+internal fun SlashList(items: List<SlashCommand>?, grouped: Boolean, onPick: (SlashCommand) -> Unit) {
     Surface(
         Modifier.fillMaxWidth().padding(bottom = 8.dp).heightIn(max = 280.dp), shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -53,7 +53,11 @@ internal fun SlashList(items: List<SlashCommand>?, onPick: (SlashCommand) -> Uni
             items == null -> Text("Loading commands…", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             items.isEmpty() -> Text("No commands match", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             else -> LazyColumn {
-                items(items, key = { it.key() }) { c ->
+                itemsIndexed(items, key = { _, c -> c.key() }) { i, c ->
+                    // The TUI's tabs (System, User, MCP) show as headers; a filtered list is mixed, so it tags each row instead.
+                    if (grouped && (i == 0 || items[i - 1].group != c.group)) {
+                        Text(c.group, Modifier.padding(start = 16.dp, top = 8.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    }
                     Row(
                         Modifier.fillMaxWidth().clickable { onPick(c) }.heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -62,11 +66,7 @@ internal fun SlashList(items: List<SlashCommand>?, onPick: (SlashCommand) -> Uni
                             Text(c.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             c.subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         }
-                        when (c) {
-                            is SlashCommand.Skill -> Text("Skill", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
-                            is SlashCommand.Mcp -> Text("MCP", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
-                            is SlashCommand.Builtin -> {}
-                        }
+                        if (!grouped) Text(c.group, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
                     }
                     HorizontalDivider()
                 }
@@ -79,19 +79,28 @@ private fun SlashCommand.key(): String = when (this) {
     is SlashCommand.Builtin -> "b:${kind.name}"
     is SlashCommand.Skill -> "s:${info.id}"
     is SlashCommand.Mcp -> "m:${prompt.id}"
+    is SlashCommand.Custom -> "c:${command.id}"
 }
 
 /** The argument form of an MCP prompt (`dialog/arguments.go`): one field per argument, required ones marked. */
 @Composable
-internal fun McpArgumentsDialog(prompt: MCPPrompt, onRun: (Map<String, String>) -> Unit, onWarn: (String) -> Unit, onDismiss: () -> Unit) {
+internal fun McpArgumentsDialog(prompt: MCPPrompt, onRun: (Map<String, String>) -> Unit, onWarn: (String) -> Unit, onDismiss: () -> Unit) =
+    ArgumentsDialog(prompt.title?.takeIf { it.isNotBlank() } ?: "MCP Prompt Arguments", prompt.description, prompt.arguments, onRun, onWarn, onDismiss)
+
+/** The argument form, shared by MCP prompts and custom commands (`dialog/arguments.go`); a custom command's title is "Custom Command Arguments". */
+@Composable
+internal fun ArgumentsDialog(
+    title: String, description: String?, arguments: List<dev.ilgax.crushmobile.api.model.MCPPromptArgument>,
+    onRun: (Map<String, String>) -> Unit, onWarn: (String) -> Unit, onDismiss: () -> Unit,
+) {
     val values = remember { mutableStateMapOf<String, String>() }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(prompt.title?.takeIf { it.isNotBlank() } ?: "MCP Prompt Arguments") },
+        title = { Text(title) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                prompt.description?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                prompt.arguments.forEach { a ->
+                description?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                arguments.forEach { a ->
                     OutlinedTextField(
                         values[a.id].orEmpty(), { values[a.id] = it }, Modifier.fillMaxWidth().widthIn(min = 200.dp),
                         label = { Text(a.title.ifBlank { a.id } + if (a.required == true) " *" else "") },
@@ -102,9 +111,9 @@ internal fun McpArgumentsDialog(prompt: MCPPrompt, onRun: (Map<String, String>) 
         },
         confirmButton = {
             TextButton({
-                val missing = prompt.arguments.firstOrNull { it.required == true && values[it.id].isNullOrBlank() }
+                val missing = arguments.firstOrNull { it.required == true && values[it.id].isNullOrBlank() }
                 if (missing != null) onWarn("Required argument '${missing.title.ifBlank { missing.id }}' is missing.")
-                else onRun(prompt.arguments.associate { it.id to values[it.id].orEmpty() })
+                else onRun(arguments.associate { it.id to values[it.id].orEmpty() })
             }, Modifier.heightIn(min = 48.dp)) { Text("Run") }
         },
         dismissButton = { TextButton(onDismiss, Modifier.heightIn(min = 48.dp)) { Text("Cancel") } },

@@ -153,6 +153,7 @@ internal fun Composer(
             }
         }
     }
+    var customArgs by remember { mutableStateOf<dev.ilgax.crushmobile.domain.chat.CustomCommand?>(null) }
     fun runSlash(c: dev.ilgax.crushmobile.domain.chat.SlashCommand) {
         text = ""
         when (c) {
@@ -160,6 +161,9 @@ internal fun Composer(
             is dev.ilgax.crushmobile.domain.chat.SlashCommand.Skill -> scope.launch {
                 try { add(slash.skill(c.info, ++nextId)) } catch (e: java.io.IOException) { onWarn(e.message ?: "Could not read the skill") }
             }
+            is dev.ilgax.crushmobile.domain.chat.SlashCommand.Custom ->
+                if (c.command.arguments.isNotEmpty()) customArgs = c.command
+                else onSend(dev.ilgax.crushmobile.domain.chat.CustomCommands.render(c.command, emptyMap()), emptyList())
             is dev.ilgax.crushmobile.domain.chat.SlashCommand.Mcp -> if (c.prompt.arguments.isNotEmpty()) mcpArgs = c.prompt else sendMcp(c.prompt, emptyMap())
         }
     }
@@ -184,7 +188,7 @@ internal fun Composer(
         }
         pills()
         if (attachments.isNotEmpty()) AttachmentChips(attachments, onRemove = { attachments.remove(it) })
-        if (slashQuery != null) SlashList(commands?.let { dev.ilgax.crushmobile.domain.chat.SlashCatalog.filter(it, slashQuery) }, onPick = ::runSlash)
+        if (slashQuery != null) SlashList(commands?.let { dev.ilgax.crushmobile.domain.chat.SlashCatalog.filter(it, slashQuery) }, grouped = slashQuery.isEmpty(), onPick = ::runSlash)
         Row(Modifier.padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ModeChip(modes, onMode)
             if (state.canceling) {
@@ -266,6 +270,14 @@ internal fun Composer(
                 ::send, Modifier.size(52.dp), enabled = enabled && AttachmentRules.canSend(text, attachments),
             ) { Icon(Icons.AutoMirrored.Filled.Send, if (state.busy) "Queue message" else "Send") }
         }
+    }
+    customArgs?.let { cmd ->
+        ArgumentsDialog(
+            "Custom Command Arguments", null,
+            cmd.arguments.map { dev.ilgax.crushmobile.api.model.MCPPromptArgument(id = it, title = it, required = true) },
+            onRun = { args -> customArgs = null; onSend(dev.ilgax.crushmobile.domain.chat.CustomCommands.render(cmd, args), emptyList()) },
+            onWarn = onWarn, onDismiss = { customArgs = null },
+        )
     }
     mcpArgs?.let { p ->
         McpArgumentsDialog(p, onRun = { args -> mcpArgs = null; sendMcp(p, args) }, onWarn = onWarn, onDismiss = { mcpArgs = null })

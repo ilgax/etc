@@ -10,6 +10,9 @@ import dev.ilgax.crushmobile.api.model.MCPPrompt
 import dev.ilgax.crushmobile.api.model.SkillInfo
 import dev.ilgax.crushmobile.api.model.UpdateAvailable
 import dev.ilgax.crushmobile.domain.chat.ChatController
+import dev.ilgax.crushmobile.domain.chat.CommandFileSource
+import dev.ilgax.crushmobile.domain.chat.CustomCommand
+import dev.ilgax.crushmobile.domain.chat.CustomCommands
 import dev.ilgax.crushmobile.domain.chat.PendingAttachment
 import dev.ilgax.crushmobile.domain.credential.CredentialPrompt
 import dev.ilgax.crushmobile.domain.settings.ConfigBackend
@@ -40,7 +43,9 @@ public class WorkspaceSession internal constructor(
     private val api: CrushApi,
     private val scope: CoroutineScope,
     files: ((WorkspaceSession) -> ConfigFileSource)? = null,
+    commandFiles: ((WorkspaceSession) -> CommandFileSource)? = null,
 ) {
+    private val commandSource: CommandFileSource? = commandFiles?.invoke(this)
     public val path: String get() = connection.path
     public val workspace: StateFlow<Workspace?> get() = connection.workspace
     public val connectionState: StateFlow<WorkspaceConnection.State> get() = connection.state
@@ -139,6 +144,22 @@ public class WorkspaceSession internal constructor(
         runCatching { connection.withWorkspace { api.listSkills(it) } }.getOrDefault(emptyList()),
         runCatching { connection.withWorkspace { api.mcpPrompts(it) } }.getOrDefault(emptyList()),
     )
+
+    /**
+     * The user and project markdown commands (D55), read over the connection's SSH. A source that cannot be read gives
+     * none, quietly: the failure is only logged at debug level.
+     */
+    public suspend fun customCommands(): List<CustomCommand> {
+        val src = commandSource ?: return emptyList()
+        return try {
+            CustomCommands.parse(src.read())
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            java.util.logging.Logger.getLogger("WorkspaceSession").log(java.util.logging.Level.FINE, "Custom commands not read: ${e.message}")
+            emptyList()
+        }
+    }
 
     /** "Attach skill" (`attachSkill`): reads the skill (the server sends its body base64 encoded) and returns it as a markdown attachment named after the skill. */
     public suspend fun skillAttachment(skill: SkillInfo, id: Long): PendingAttachment {

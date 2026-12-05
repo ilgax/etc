@@ -11,19 +11,39 @@ public sealed interface SlashCommand {
     public val title: String
     public val subtitle: String?
 
+    /** The palette's tab: System, User (custom commands, then skills) or MCP. */
+    public val group: String
+
     /** A palette command; [title] follows the TUI ("Toggle Yolo Mode"). */
-    public data class Builtin(val kind: BuiltinCommand, override val title: String, override val subtitle: String? = null) : SlashCommand
+    public data class Builtin(val kind: BuiltinCommand, override val title: String, override val subtitle: String? = null) : SlashCommand {
+        override val group: String get() = SYSTEM
+    }
+
+    /** A user or project markdown command (D55); [title] is its id, such as `user:review` or `project:team:deploy`. */
+    public data class Custom(val command: CustomCommand) : SlashCommand {
+        override val title: String get() = command.id
+        override val subtitle: String? get() = null
+        override val group: String get() = USER
+    }
 
     /** A user-invocable skill: picking it attaches the skill's body (`attachSkill`). */
     public data class Skill(val info: SkillInfo) : SlashCommand {
         override val title: String get() = info.label.ifBlank { "user:" + info.name }
         override val subtitle: String? get() = info.description.takeIf { it.isNotBlank() }
+        override val group: String get() = USER
     }
 
     /** A prompt an MCP server offers; one with arguments opens a form first (`dialog/arguments.go`). */
     public data class Mcp(val prompt: MCPPrompt) : SlashCommand {
         override val title: String get() = prompt.promptId
         override val subtitle: String? get() = listOfNotNull(prompt.clientId.takeIf { it.isNotBlank() }, prompt.description?.takeIf { it.isNotBlank() }).joinToString(" · ").ifBlank { null }
+        override val group: String get() = MCP
+    }
+
+    public companion object {
+        public const val SYSTEM: String = "System"
+        public const val USER: String = "User"
+        public const val MCP: String = "MCP"
     }
 }
 
@@ -32,7 +52,10 @@ public object SlashCatalog {
     /** What the model allows, for the thinking toggle: null hides it (the TUI shows it only for models that think without effort levels). */
     public data class Thinking(val on: Boolean)
 
-    public fun build(skills: List<SkillInfo>, prompts: List<MCPPrompt>, thinking: Thinking?, hasSession: Boolean, modes: ModeState): List<SlashCommand> = buildList {
+    public fun build(
+        skills: List<SkillInfo>, prompts: List<MCPPrompt>, thinking: Thinking?, hasSession: Boolean, modes: ModeState,
+        custom: List<CustomCommand> = emptyList(),
+    ): List<SlashCommand> = buildList {
         add(SlashCommand.Builtin(BuiltinCommand.NewSession, "New Session"))
         add(SlashCommand.Builtin(BuiltinCommand.SwitchModel, "Switch Model"))
         if (hasSession) add(SlashCommand.Builtin(BuiltinCommand.Summarize, "Summarize Session"))
@@ -41,6 +64,7 @@ public object SlashCatalog {
         add(SlashCommand.Builtin(BuiltinCommand.ToggleYolo, "Toggle Yolo Mode"))
         add(SlashCommand.Builtin(BuiltinCommand.ToggleSysadmin, "Toggle Sysadmin Mode"))
         add(SlashCommand.Builtin(BuiltinCommand.Initialize, "Initialize Project"))
+        custom.forEach { add(SlashCommand.Custom(it)) }
         skills.filter { it.userInvocable }.forEach { add(SlashCommand.Skill(it)) }
         prompts.forEach { add(SlashCommand.Mcp(it)) }
     }

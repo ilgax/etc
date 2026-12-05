@@ -246,7 +246,7 @@ private fun rememberSlashHost(
         SlashHost(
             load = {
                 val (skills, prompts) = workspace.slashSources()
-                dev.ilgax.crushmobile.domain.chat.SlashCatalog.build(skills, prompts, thinking(), hasSession = true, modes = latest.value.second)
+                dev.ilgax.crushmobile.domain.chat.SlashCatalog.build(skills, prompts, thinking(), hasSession = true, modes = latest.value.second, custom = workspace.customCommands())
             },
             run = { kind ->
                 val busy = latest.value.first.busy
