@@ -32,6 +32,9 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,6 +77,14 @@ fun MainScreen(vm: AppViewModel) {
         )
     }
 
+    var deleteTitle by remember { mutableStateOf<String?>(null) }
+    deleteTitle?.let { t ->
+        ConfirmDeleteSessionDialog(
+            t, profile?.name.orEmpty(),
+            onConfirm = { sessionId?.let(vm::deleteSession); deleteTitle = null }, onDismiss = { deleteTitle = null },
+        )
+    }
+
     BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
 
     ModalNavigationDrawer(
@@ -110,8 +121,13 @@ fun MainScreen(vm: AppViewModel) {
                     },
                     actions = {
                         if (profile != null && connState is ConnectionState.Connected) {
-                            ModeSwitch(tab, vm::selectTab, Modifier.padding(end = 4.dp))
+                            ModeSwitch(tab, vm::selectTab)
                         }
+                        val open = ws as? WorkspaceUi.Open
+                        if (open != null && sessionId != null) SessionMenuButton(
+                            open.session, sessionId!!, onSettings = { vm.openSessionSettings(sessionId!!) },
+                            onDelete = { deleteTitle = sessionTitle ?: "New session" },
+                        )
                     },
                 )
             },
