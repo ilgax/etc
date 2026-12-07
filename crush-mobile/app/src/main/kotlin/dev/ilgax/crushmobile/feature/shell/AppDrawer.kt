@@ -122,7 +122,7 @@ fun AppDrawer(vm: AppViewModel, closeDrawer: () -> Unit) {
                     HorizontalDivider(Modifier.padding(vertical = 8.dp, horizontal = 16.dp))
                     DrawerAction("Add SSH server", Icons.Filled.Add) { vm.navigate(Screen.EditConnection(null)); closeDrawer() }
                     if (profiles.none { it.kind == ProfileKind.LocalTermux }) {
-                        DrawerAction("Set up Termux on this phone", Icons.Filled.Add) { vm.navigate(Screen.TermuxSetup); closeDrawer() }
+                        DrawerAction("Set up Termux on this device", Icons.Filled.Add) { vm.navigate(Screen.TermuxSetup); closeDrawer() }
                     }
                 }
             }
@@ -165,7 +165,7 @@ fun AppDrawer(vm: AppViewModel, closeDrawer: () -> Unit) {
         AlertDialog(
             onDismissRequest = { deleting = null },
             title = { Text("Delete ${p.name}?") },
-            text = { Text("The saved connection, its imported key and remembered password are removed from this phone. The server and its sessions are not touched.") },
+            text = { Text("The saved connection, its imported key and remembered password are removed from this device. The server and its sessions are not touched.") },
             confirmButton = { TextButton({ vm.deleteProfile(p); deleting = null }) { Text("Delete") } },
             dismissButton = { TextButton({ deleting = null }) { Text("Cancel") } },
         )
@@ -214,7 +214,7 @@ private fun ConnectionRow(
         Column(Modifier.weight(1f)) {
             Text(p.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                if (p.kind == ProfileKind.LocalTermux) "Termux on this phone" else "${p.user}@${p.host}" + if (p.port != 22) ":${p.port}" else "",
+                if (p.kind == ProfileKind.LocalTermux) "Termux on this device" else "${p.user}@${p.host}" + if (p.port != 22) ":${p.port}" else "",
                 style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )

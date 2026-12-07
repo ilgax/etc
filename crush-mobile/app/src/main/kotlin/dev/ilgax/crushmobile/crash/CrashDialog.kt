@@ -32,7 +32,7 @@ fun CrashDialog() {
         title = { Text("The app crashed last time") },
         text = {
             androidx.compose.foundation.layout.Column {
-                Text("Copy or share this report when you ask for help. It stays on this phone unless you send it.", style = MaterialTheme.typography.bodyMedium)
+                Text("Copy or share this report when you ask for help. It stays on this device unless you send it.", style = MaterialTheme.typography.bodyMedium)
                 Text(
                     text.lineSequence().take(40).joinToString("\n"), Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()),
                     style = CodeStyle,

@@ -2,22 +2,30 @@ package dev.ilgax.crushmobile.feature.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -26,7 +34,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -48,8 +55,16 @@ import dev.ilgax.crushmobile.domain.termux.ShizukuSkill
 import dev.ilgax.crushmobile.domain.termux.TermuxUnavailableException
 import dev.ilgax.crushmobile.session.TermuxRunCommand
 import dev.ilgax.crushmobile.transport.KnownHostsStore
-import dev.ilgax.crushmobile.ui.components.PublicKeyCard
-import dev.ilgax.crushmobile.ui.components.SectionLabel
+import dev.ilgax.crushmobile.ui.components.CodeBox
+import dev.ilgax.crushmobile.ui.components.GroupDivider
+import dev.ilgax.crushmobile.ui.components.SettingsGroup
+import dev.ilgax.crushmobile.ui.components.SettingsRow
+import dev.ilgax.crushmobile.ui.components.StatusChip
+import dev.ilgax.crushmobile.ui.components.SwitchRow
+import dev.ilgax.crushmobile.ui.components.rememberHaptics
+import dev.ilgax.crushmobile.ui.theme.CodeStyle
+import dev.ilgax.crushmobile.ui.theme.MonoLabel
+import dev.ilgax.crushmobile.ui.theme.crush
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -178,6 +193,8 @@ class SettingsViewModel @Inject constructor(
 fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) {
     val s by vm.state.collectAsStateWithLifecycle()
     var confirmRegen by remember { mutableStateOf(false) }
+    val clipboard = LocalClipboardManager.current
+    val haptics = rememberHaptics()
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -188,50 +205,67 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) 
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            SectionLabel("App SSH key")
-            Text(
-                "Add this public key to ~/.ssh/authorized_keys on servers that should accept the app. It is an ECDSA P-256 key held in the Android Keystore and cannot be exported.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            PublicKeyCard(s.publicKey, fingerprint = s.fingerprint)
-            OutlinedButton({ confirmRegen = true }) { Text("Generate a new key") }
+            SettingsGroup(
+                "App SSH key",
+                footer = "Add this public key to ~/.ssh/authorized_keys on servers that should accept the app. It is an ECDSA P-256 key held in the Android Keystore and cannot be exported.",
+            ) {
+                SettingsRow(
+                    "Public key", subtitle = s.fingerprint.ifEmpty { null }, icon = Icons.Filled.Lock, monoSubtitle = true,
+                    onClick = { haptics.tap(); clipboard.setText(AnnotatedString(s.publicKey)) }, enabled = s.publicKey.isNotEmpty(),
+                    trailing = { Text("Copy", style = MonoLabel, color = MaterialTheme.colorScheme.primary) },
+                )
+                GroupDivider()
+                SettingsRow("Generate a new key", icon = Icons.Filled.Refresh, onClick = { confirmRegen = true })
+            }
+            if (s.publicKey.isNotEmpty()) CodeBox(s.publicKey)
 
-            SectionLabel("Known hosts")
-            if (s.hosts.isEmpty()) Muted("No servers trusted yet.")
-            s.hosts.forEach { h ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(h.spec, style = MaterialTheme.typography.bodyMedium)
-                        Text("${h.keyType} ${h.fingerprint}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            SettingsGroup("Known hosts", footer = if (s.hosts.isEmpty()) "No servers trusted yet." else null) {
+                s.hosts.forEachIndexed { i, h ->
+                    if (i > 0) GroupDivider()
+                    SettingsRow(
+                        h.spec, subtitle = "${h.keyType} ${h.fingerprint}", icon = Icons.Filled.Lock, monoSubtitle = true,
+                        trailing = { TextButton({ vm.forgetHost(h.spec) }) { Text("Forget") } },
+                    )
+                }
+            }
+
+            SettingsGroup("Remembered passwords", footer = if (s.passwords.isEmpty()) "None. Passwords are only kept when you tick Remember." else null) {
+                s.passwords.forEachIndexed { i, p ->
+                    if (i > 0) GroupDivider()
+                    SettingsRow(
+                        "${p.user}@${p.host}", icon = Icons.Filled.Person, monoSubtitle = true,
+                        trailing = { TextButton({ vm.forgetPassword(p.id) }) { Text("Forget") } },
+                    )
+                }
+            }
+
+            SettingsGroup(
+                "Default folders",
+                footer = "Pre-filled when you open a folder. A missing folder is created without asking in Termux; on SSH servers you are asked first.",
+            ) {
+                val fd by vm.folderDefaults.collectAsStateWithLifecycle()
+                fd?.let { d ->
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        FolderField("Termux default folder", d.termux, FolderDefaults.DEFAULT_TERMUX, vm::setTermuxFolder)
+                        FolderField("SSH default folder", d.ssh, FolderDefaults.DEFAULT_SSH, vm::setSshFolder)
                     }
-                    TextButton({ vm.forgetHost(h.spec) }) { Text("Forget") }
                 }
             }
 
-            SectionLabel("Remembered passwords")
-            if (s.passwords.isEmpty()) Muted("None. Passwords are only kept when you tick Remember.")
-            s.passwords.forEach { p ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("${p.user}@${p.host}", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    TextButton({ vm.forgetPassword(p.id) }) { Text("Forget") }
-                }
+            SettingsGroup("Appearance", footer = "The app follows the theme of the Crush workspace you have open (D26).") {
+                SettingsRow("Theme", subtitle = "From the open workspace", icon = Icons.Filled.Settings)
             }
 
-            SectionLabel("Default folders")
-            Muted("Pre-filled when you open a folder. A missing folder is created without asking in Termux; on SSH servers you are asked first.")
-            val fd by vm.folderDefaults.collectAsStateWithLifecycle()
-            fd?.let { d ->
-                FolderField("Termux default folder", d.termux, FolderDefaults.DEFAULT_TERMUX, vm::setTermuxFolder)
-                FolderField("SSH default folder", d.ssh, FolderDefaults.DEFAULT_SSH, vm::setSshFolder)
+            SettingsGroup(
+                "Crush version",
+                footer = "Crush's own settings are under the connection's menu (Crush settings) and a folder's menu (Project settings) in the drawer.",
+            ) {
+                SettingsRow(
+                    "Pinned server version", icon = Icons.Filled.Info,
+                    trailing = { StatusChip(ServerConnection.PINNED_CRUSH_VERSION, MaterialTheme.colorScheme.primary) },
+                )
             }
 
-            SectionLabel("Appearance")
-            Muted("The app follows the theme of the Crush workspace you have open (D26).")
-
-            SectionLabel("Crush version")
-            Muted("Pinned server version: ${ServerConnection.PINNED_CRUSH_VERSION}. Crush's own settings are under the connection's menu (Crush settings) and a folder's menu (Project settings) in the drawer.")
-
-            SectionLabel("Shizuku")
             ShizukuSection(s.shizuku, vm::setShizukuSkill, vm::checkRish)
         }
     }
@@ -252,12 +286,9 @@ private fun FolderField(label: String, initial: String, default: String, onChang
     androidx.compose.material3.OutlinedTextField(
         text, { text = it; onChange(it) }, Modifier.fillMaxWidth(), singleLine = true,
         label = { Text(label) }, supportingText = { Text("Empty uses $default") },
+        textStyle = CodeStyle,
     )
 }
-
-@Composable
-private fun Muted(text: String) =
-    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 private const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
 
@@ -265,23 +296,44 @@ private const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
 private fun ShizukuSection(z: ShizukuUiState, onToggle: (Boolean) -> Unit, onCheck: () -> Unit) {
     val ctx = LocalContext.current
     val launch = remember { ctx.packageManager.getLaunchIntentForPackage(SHIZUKU_PACKAGE) }
-    Muted("Lets Crush in Termux look at and control this phone through Shizuku's `rish`. Set up rish with the guide in Shizuku (Use Shizuku in terminal apps). Crush asks before each command.")
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("Shizuku skill for Crush in Termux", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        Switch(z.skillInstalled, onToggle, enabled = z.termuxReady && !z.busy)
+    val haptics = rememberHaptics()
+    SettingsGroup(
+        "Shizuku",
+        footer = "Lets Crush in Termux look at and control this device through Shizuku's `rish`. Set up rish with the guide in Shizuku (Use Shizuku in terminal apps). Crush asks before each command. Folders opened after this pick it up; open ones need Restart Crush.",
+    ) {
+        SwitchRow(
+            "Skill for Crush in Termux", checked = z.skillInstalled, onCheckedChange = onToggle,
+            subtitle = if (!z.termuxReady) "Set up Termux first." else null,
+            icon = Icons.Filled.Build, enabled = z.termuxReady && !z.busy,
+        )
+        GroupDivider()
+        SettingsRow(
+            "rish", icon = Icons.Filled.Check, subtitle = z.rishPath, monoSubtitle = true,
+            trailing = {
+                val ok = MaterialTheme.crush.success
+                when {
+                    !z.termuxReady -> StatusChip("unavailable", MaterialTheme.colorScheme.outline)
+                    !z.probed || z.busy -> StatusChip("checking", MaterialTheme.crush.busy, pulsing = true)
+                    z.rishPath != null -> StatusChip("\u2713 ready", ok)
+                    else -> StatusChip("not found", MaterialTheme.crush.warning)
+                }
+            },
+        )
+        GroupDivider()
+        SettingsRow("Check rish", icon = Icons.Filled.Refresh, onClick = { haptics.tap(); onCheck() }, enabled = z.termuxReady && !z.busy)
+        GroupDivider()
+        SettingsRow(
+            if (launch != null) "Open Shizuku" else "Get Shizuku", icon = Icons.Filled.Share,
+            onClick = {
+                val intent = launch ?: Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app/"))
+                runCatching { ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            },
+        )
+        AnimatedVisibility(z.error != null || z.checkResult != null) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                z.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                z.checkResult?.let { CodeBox(it) }
+            }
+        }
     }
-    when {
-        !z.termuxReady -> Muted("Set up Termux first.")
-        z.probed -> Muted(if (z.rishPath != null) "rish found at ${z.rishPath}" else "rish not found in Termux")
-    }
-    z.error?.let { Muted(it) }
-    z.checkResult?.let { Muted(it) }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextButton(onCheck, enabled = z.termuxReady && !z.busy) { Text("Check rish") }
-        TextButton({
-            val intent = launch ?: Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app/"))
-            runCatching { ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-        }) { Text(if (launch != null) "Open Shizuku" else "Get Shizuku") }
-    }
-    Muted("Folders opened after this pick it up; open ones need Restart Crush.")
 }

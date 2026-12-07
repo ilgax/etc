@@ -83,7 +83,7 @@ private fun PasswordDialog(p: Prompt.Password) {
                 )
                 Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(remember, { remember = it })
-                    Text("Remember (encrypted on this phone)", style = MaterialTheme.typography.bodyMedium)
+                    Text("Remember (encrypted on this device)", style = MaterialTheme.typography.bodyMedium)
                 }
             }
         },

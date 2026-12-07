@@ -98,12 +98,15 @@ val CrushTypography = Typography().let { t ->
 }
 
 val CrushShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp), small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(20.dp), extraLarge = RoundedCornerShape(28.dp),
+    extraSmall = RoundedCornerShape(6.dp), small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(24.dp), extraLarge = RoundedCornerShape(28.dp),
 )
 
 /** Monospace text style used for code, commands and diffs. */
 val CodeStyle = TextStyle(fontFamily = Mono, fontSize = 13.sp, lineHeight = 18.sp)
+
+/** Small uppercase-friendly monospace label: group headers, badges, chips, model names. */
+val MonoLabel = TextStyle(fontFamily = Mono, fontSize = 11.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.8.sp)
 
 /** The app theme: [palette] is what Crush itself would show for the open workspace. */
 @Composable

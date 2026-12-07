@@ -191,7 +191,7 @@ fun ConnectionEditScreen(
             }
             when (vm.auth) {
                 AuthKind.AppKey -> {
-                    Text("The app's own key never leaves this phone. Add its public key to ~/.ssh/authorized_keys on the server.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("The app's own key never leaves this device. Add its public key to ~/.ssh/authorized_keys on the server.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     PublicKeyCard(vm.publicKey)
                 }
                 AuthKind.ImportedKey -> {

@@ -125,7 +125,7 @@ fun TermuxSetupScreen(onBack: () -> Unit, onReady: (ConnectionProfile) -> Unit, 
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                "Crush runs inside Termux on this phone. The app installs OpenSSH and Crush ${TermuxScripts.CRUSH_VERSION} there, " +
+                "Crush runs inside Termux on this device. The app installs OpenSSH and Crush ${TermuxScripts.CRUSH_VERSION} there, " +
                     "starts them, and connects over a private SSH link on 127.0.0.1.",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

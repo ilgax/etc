@@ -146,9 +146,9 @@ fun MainScreen(vm: AppViewModel) {
                 when {
                     profiles.isEmpty() -> EmptyState(
                         Icons.Filled.Add, "Connect Crush to a machine",
-                        "Add an SSH server that runs Crush, or set up Crush inside Termux on this phone.",
+                        "Add an SSH server that runs Crush, or set up Crush inside Termux on this device.",
                         primaryLabel = "Add SSH server", onPrimary = { vm.navigate(Screen.EditConnection(null)) },
-                        secondaryLabel = "Set up Termux on this phone", onSecondary = { vm.navigate(Screen.TermuxSetup) },
+                        secondaryLabel = "Set up Termux on this device", onSecondary = { vm.navigate(Screen.TermuxSetup) },
                     )
                     profile == null -> EmptyState(
                         Icons.Filled.Menu, "Pick a connection", "Open the menu and choose where Crush runs.",
