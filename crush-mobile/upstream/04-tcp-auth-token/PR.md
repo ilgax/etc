@@ -1,10 +1,15 @@
 # feat(server): optional bearer token authentication
 
+- [x] I have read [`CONTRIBUTING.md`](https://github.com/charmbracelet/.github/blob/main/CONTRIBUTING.md).
+- [ ] I have created a discussion that was approved by a maintainer (for new features).
+
+<!-- Tick the second box only after a maintainer approves in #4107, and link that comment here. -->
+
 Adds an optional shared token to `crush server`. When `CRUSH_SERVER_AUTH_TOKEN` is set, the server answers `401` to every request that doesn't carry it as `Authorization: Bearer <token>`, except `GET /v1/health`. Crush's own client sends the token from the same variable. If the variable isn't set, nothing changes.
 
 ## Context
 
-This is what #4092 asked for (thanks @sadi21863-bit), later moved to discussion #4107. I know the client/server mode is still being finished and documented, so this may overlap with work already in progress. I'm happy to adapt it to whatever shape you prefer, rebase it onto that work, or close it if it's already covered.
+This is what #4092 asked for (thanks @sadi21863-bit), later moved to discussion #4107. The client/server docs added in #4322 and #4530 describe TCP as having no authentication and recommend binding to `127.0.0.1`; this adds an opt-in way to require a token when that isn't enough. If you'd rather keep TCP unauthenticated or solve this another way, I'm happy to adapt or close it.
 
 ## What changes
 
