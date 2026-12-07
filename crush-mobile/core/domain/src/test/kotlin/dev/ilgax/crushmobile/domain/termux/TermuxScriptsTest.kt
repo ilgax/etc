@@ -59,6 +59,33 @@ class TermuxScriptsTest {
         val bin = home.resolve(".crush-mobile/bin/crush")
         assertTrue(Files.isExecutable(bin))
         assertEquals("crush version 0.105.0", sh("'$bin' --version", home).stdout.trim())
+        assertNoDownloadLeftovers(home)
+    }
+
+    private fun assertNoDownloadLeftovers(home: Path) {
+        assertFalse(Files.exists(home.resolve(".crush-mobile/download.part")))
+        assertFalse(Files.exists(home.resolve(".crush-mobile/download.total")))
+    }
+
+    @Test
+    fun `downloadProgress reports the total and the partial file size`() {
+        val home = Files.createDirectories(tmp.resolve("home"))
+        val app = Files.createDirectories(home.resolve(".crush-mobile"))
+        assertEquals("total=\ngot=0", sh(TermuxScripts.downloadProgress, home).stdout.trim())
+        Files.writeString(app.resolve("download.total"), "1000")
+        Files.write(app.resolve("download.part"), ByteArray(250))
+        val out = sh(TermuxScripts.downloadProgress, home).stdout
+        assertEquals("total=1000\ngot=250", out.trim())
+        assertEquals(0.25f, TermuxScripts.parseDownloadProgress(out))
+    }
+
+    @Test
+    fun `parseDownloadProgress is null without a total and clamps to one`() {
+        assertEquals(null, TermuxScripts.parseDownloadProgress("total=\ngot=10\n"))
+        assertEquals(null, TermuxScripts.parseDownloadProgress("total=0\ngot=10\n"))
+        assertEquals(null, TermuxScripts.parseDownloadProgress("garbage"))
+        assertEquals(0f, TermuxScripts.parseDownloadProgress("total=10\ngot=0\n"))
+        assertEquals(1f, TermuxScripts.parseDownloadProgress("total=10\ngot=99\n"))
     }
 
     @Test
@@ -70,6 +97,7 @@ class TermuxScriptsTest {
         assertEquals(3, r.exit)
         assertTrue(r.stderr.contains("Checksum mismatch"))
         assertFalse(Files.exists(home.resolve(".crush-mobile/bin/crush")))
+        assertNoDownloadLeftovers(home)
     }
 
     @Test

@@ -126,12 +126,18 @@ public object TermuxScripts {
         ASSET='$$asset'
         mkdir -p "$APP/bin"
         TMP="$(mktemp -d)"
-        trap 'cd /; rm -rf "$TMP"' EXIT
+        # download.part / download.total sit at fixed paths so `downloadProgress` can poll them.
+        trap 'cd /; rm -rf "$TMP"; rm -f "$APP/download.part" "$APP/download.total"' EXIT
+        rm -f "$APP/download.part" "$APP/download.total"
         cd "$TMP"
         echo "Downloading checksums.txt"
         curl -fsSL -o checksums.txt "$BASE/checksums.txt"
         echo "Downloading $ASSET"
-        curl -fsSL -o "$ASSET" "$BASE/$ASSET"
+        TOTAL="$(curl -fsSIL "$BASE/$ASSET" 2>/dev/null | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n }' || true)"
+        printf '%s' "$TOTAL" > "$APP/download.total"
+        curl -fsSL -o "$APP/download.part" "$BASE/$ASSET"
+        mv -f "$APP/download.part" "$ASSET"
+        rm -f "$APP/download.total"
         WANT="$(awk -v a="$ASSET" '$2 == a { print $1 }' checksums.txt)"
         if [ -z "$WANT" ] || [ "$(printf '%s\n' "$WANT" | wc -l)" -ne 1 ]; then
           echo "No checksum for $ASSET in checksums.txt" >&2
@@ -151,6 +157,21 @@ public object TermuxScripts {
         "$APP/bin/crush" --version
         echo "crush ok"
     """.trimIndent()
+
+    /** Prints `total=<bytes or empty>` and `got=<bytes so far>` of the running [installCrush] download. */
+    public val downloadProgress: String = $$"""
+        APP="$HOME/.crush-mobile"
+        echo "total=$(cat "$APP/download.total" 2>/dev/null || true)"
+        if [ -f "$APP/download.part" ]; then echo "got=$(wc -c < "$APP/download.part" | tr -d ' \r\n')"; else echo "got=0"; fi
+    """.trimIndent()
+
+    /** The download fraction (0..1) from [downloadProgress] output; null when the total size is unknown. */
+    public fun parseDownloadProgress(stdout: String): Float? {
+        val kv = stdout.lineSequence().mapNotNull { l -> l.trim().split('=', limit = 2).takeIf { it.size == 2 } }.associate { it[0] to it[1].trim() }
+        val total = kv["total"]?.toLongOrNull()?.takeIf { it > 0 } ?: return null
+        val got = kv["got"]?.toLongOrNull() ?: 0L
+        return (got.toDouble() / total).toFloat().coerceIn(0f, 1f)
+    }
 
     /**
      * Starts the app's sshd and `crush server`. sshd is restarted (only the one recorded in

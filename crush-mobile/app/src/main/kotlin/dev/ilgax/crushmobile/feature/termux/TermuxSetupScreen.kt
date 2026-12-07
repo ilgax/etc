@@ -66,6 +66,7 @@ import dev.ilgax.crushmobile.ui.components.SettingsGroup
 import dev.ilgax.crushmobile.ui.components.StatusChip
 import dev.ilgax.crushmobile.ui.components.rememberHaptics
 import dev.ilgax.crushmobile.ui.theme.CodeStyle
+import dev.ilgax.crushmobile.ui.theme.MonoLabel
 import dev.ilgax.crushmobile.ui.theme.crush
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -150,7 +151,7 @@ fun TermuxSetupScreen(onBack: () -> Unit, onReady: (ConnectionProfile) -> Unit, 
             SettingsGroup("Setup") {
                 OnboardingStep.entries.forEachIndexed { i, step ->
                     if (i > 0) GroupDivider(16.dp)
-                    StepRow(step, onboarding.steps.getValue(step))
+                    StepRow(step, onboarding.steps.getValue(step), if (step == OnboardingStep.Crush) onboarding.crushDownload else null)
                 }
             }
             if (onboarding.failed) Banner("Setup stopped. Fix the problem above and run it again; finished steps are skipped quickly.", kind = BannerKind.Error)
@@ -174,7 +175,7 @@ private fun Check(ok: Boolean, text: String, hint: String) {
 }
 
 @Composable
-private fun StepRow(step: OnboardingStep, status: StepStatus) {
+private fun StepRow(step: OnboardingStep, status: StepStatus, progress: Float? = null) {
     var showLog by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -200,6 +201,14 @@ private fun StepRow(step: OnboardingStep, status: StepStatus) {
                 is StepStatus.Done -> StatusChip("done", MaterialTheme.crush.success)
                 is StepStatus.Skipped -> StatusChip("done", MaterialTheme.crush.success)
                 is StepStatus.Failed -> StatusChip("failed", MaterialTheme.colorScheme.error)
+            }
+        }
+        if (status is StepStatus.Running && progress != null) {
+            val shown by androidx.compose.animation.core.animateFloatAsState(progress, label = "download")
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.material3.LinearProgressIndicator(progress = { shown }, Modifier.weight(1f))
+                Spacer(Modifier.width(12.dp))
+                Text("${(progress * 100).toInt()}%", style = MonoLabel)
             }
         }
         AnimatedVisibility(showLog && status is StepStatus.Failed) {
