@@ -99,7 +99,11 @@ fun SessionSettingsScreen(ws: WorkspaceSession, sessionId: String, vm: AppViewMo
     val curModel = modelCfg.text("model")
     val cur = choices.firstOrNull { it.provider == curProvider && it.id == curModel }
     fun pin(m: SelectedModel) = run("Model set for this session.") {
-        ws.withApi { a, id -> a.setSessionModel(id, sessionId, m) }
+        // As the TUI's model pick: pin the session first, then make it the default (updates Crush's recents).
+        ws.withApi { a, id ->
+            a.setSessionModel(id, sessionId, m)
+            a.setPreferredModel(id, 0, "large", kotlinx.serialization.json.Json.encodeToJsonElement(SelectedModel.serializer(), m))
+        }
         loadModel()
     }
 
