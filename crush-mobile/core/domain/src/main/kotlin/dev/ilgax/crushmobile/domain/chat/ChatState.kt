@@ -71,7 +71,8 @@ public object ChatReducer {
             else if (e.action == EventAction.Deleted) s.copy(files = s.files.filter { it.id != e.file.id })
             else s.copy(files = s.files.filter { it.id != e.file.id } + e.file)
         is CrushEvent.SessionChanged ->
-            if (e.session.id != s.sessionId) s else s.copy(session = e.session, busy = e.session.isBusy, todos = e.session.todos)
+            if (e.session.id != s.sessionId) s else // Session events never carry is_busy; busy comes from runs and the session list.
+                s.copy(session = e.session, busy = s.busy || e.session.isBusy, todos = e.session.todos)
         is CrushEvent.RunCompleted ->
             if (e.run.sessionId != s.sessionId) s
             else s.copy(busy = false, error = e.run.error?.takeIf { it.isNotBlank() }, toolOutput = emptyMap())
