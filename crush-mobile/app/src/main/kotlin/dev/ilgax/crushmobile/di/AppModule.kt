@@ -5,7 +5,9 @@ import android.net.ConnectivityManager
 import dev.ilgax.crushmobile.api.NetworkMonitor
 import dev.ilgax.crushmobile.data.FileDraftStore
 import dev.ilgax.crushmobile.data.FileOutboxStore
+import dev.ilgax.crushmobile.data.FileSeenStore
 import dev.ilgax.crushmobile.data.FileSnapshotStore
+import dev.ilgax.crushmobile.domain.session.SeenStore
 import dev.ilgax.crushmobile.domain.offline.DraftStore
 import dev.ilgax.crushmobile.domain.offline.OutboxStore
 import dev.ilgax.crushmobile.domain.offline.SnapshotStore
@@ -111,8 +113,11 @@ object AppModule {
     fun snapshotStore(@ApplicationContext ctx: Context): SnapshotStore = FileSnapshotStore(File(ctx.filesDir, "snapshots"))
 
     @Provides @Singleton
+    fun seenStore(@ApplicationContext ctx: Context): SeenStore = FileSeenStore(File(ctx.filesDir, "seen"))
+
+    @Provides @Singleton
     fun connectionDeps(
         secrets: SecretStore, appKey: AppKey, knownHosts: KnownHostsStore, prompter: UserPrompter,
-        network: NetworkMonitor, outbox: OutboxStore, drafts: DraftStore, snapshots: SnapshotStore,
-    ): ConnectionDeps = ConnectionDeps(secrets, appKey, knownHosts, prompter, network = network, outbox = outbox, drafts = drafts, snapshots = snapshots)
+        network: NetworkMonitor, outbox: OutboxStore, drafts: DraftStore, snapshots: SnapshotStore, seen: SeenStore,
+    ): ConnectionDeps = ConnectionDeps(secrets, appKey, knownHosts, prompter, network = network, outbox = outbox, drafts = drafts, snapshots = snapshots, seen = seen)
 }

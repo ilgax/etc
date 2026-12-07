@@ -53,6 +53,7 @@ import dev.ilgax.crushmobile.api.model.SelectedModel
 import dev.ilgax.crushmobile.domain.workspace.WorkspaceSession
 import dev.ilgax.crushmobile.feature.crushsettings.ModelPickerDialog
 import dev.ilgax.crushmobile.feature.crushsettings.rememberChoices
+import dev.ilgax.crushmobile.feature.crushsettings.rememberRecentChoices
 import dev.ilgax.crushmobile.feature.shell.AppViewModel
 import dev.ilgax.crushmobile.feature.shell.ConfirmDeleteSessionDialog
 import dev.ilgax.crushmobile.ui.components.SettingsGroup
@@ -184,7 +185,7 @@ fun SessionSettingsScreen(ws: WorkspaceSession, sessionId: String, vm: AppViewMo
         }
     }
 
-    if (picking) ModelPickerDialog(choices, onDismiss = { picking = false }) { m ->
+    if (picking) ModelPickerDialog(choices, rememberRecentChoices(config, "large", choices), onDismiss = { picking = false }) { m ->
         picking = false
         pin(SelectedModel(model = m.id, provider = m.provider, reasoningEffort = m.defaultEffort.ifBlank { null }))
     }

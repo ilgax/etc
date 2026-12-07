@@ -2,6 +2,7 @@ package dev.ilgax.crushmobile.feature.shell
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -102,7 +103,7 @@ fun MainScreen(vm: AppViewModel) {
 
     ModalNavigationDrawer(
         drawerState = drawer,
-        drawerContent = { AppDrawer(vm, closeDrawer = { scope.launch { drawer.close() } }) },
+        drawerContent = { AppDrawer(vm, drawerOpen = drawer.currentValue != DrawerValue.Closed || drawer.targetValue != DrawerValue.Closed, closeDrawer = { scope.launch { drawer.close() } }) },
     ) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
@@ -115,7 +116,14 @@ fun MainScreen(vm: AppViewModel) {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                     navigationIcon = {
-                        IconButton({ scope.launch { drawer.open() } }) { Icon(Icons.Filled.Menu, "Open menu") }
+                        // D59: a dot when another session of this folder needs you (yellow) or has news (blue).
+                        val other = (ws as? WorkspaceUi.Open)?.session?.status?.collectAsStateWithLifecycle()?.value?.others
+                        IconButton({ scope.launch { drawer.open() } }) {
+                            Box {
+                                Icon(Icons.Filled.Menu, "Open menu")
+                                if (other != null) SessionDotView(other, Modifier.align(Alignment.TopEnd), size = 8.dp)
+                            }
+                        }
                     },
                     title = {
                         // D49: the session's title (live, so auto-titles and renames show at once), then folder and connection.
