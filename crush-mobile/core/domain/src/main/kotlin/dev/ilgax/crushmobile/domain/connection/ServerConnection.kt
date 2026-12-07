@@ -9,6 +9,7 @@ import dev.ilgax.crushmobile.api.WorkspaceConnection
 import dev.ilgax.crushmobile.domain.offline.DraftStore
 import dev.ilgax.crushmobile.domain.offline.OutboxStore
 import dev.ilgax.crushmobile.domain.offline.SnapshotStore
+import dev.ilgax.crushmobile.domain.session.SeenStore
 import dev.ilgax.crushmobile.domain.workspace.OfflineBinding
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
@@ -65,6 +66,7 @@ public class ConnectionDeps(
     public val outbox: OutboxStore? = null,
     public val drafts: DraftStore? = null,
     public val snapshots: SnapshotStore? = null,
+    public val seen: SeenStore? = null,
 )
 
 /**
@@ -252,7 +254,7 @@ public class ServerConnection(
         }, commandFiles = { ws ->
             val launcher = CrushServerLauncher(transport, profile.socketPath, profile.crushCommand, deps.serverEnv)
             SshCommandFileSource(launcher, socket) { ws.workspace.value?.dataDir to ws.path }
-        }, offline = OfflineBinding(profile.id, deps.outbox, deps.drafts, deps.snapshots))
+        }, offline = OfflineBinding(profile.id, deps.outbox, deps.drafts, deps.snapshots, deps.seen))
         // Subscribe to events before the stream attaches: the flow has no replay.
         session.start()
         try {

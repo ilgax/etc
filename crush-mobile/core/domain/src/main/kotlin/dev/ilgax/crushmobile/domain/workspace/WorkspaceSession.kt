@@ -5,6 +5,7 @@ import dev.ilgax.crushmobile.api.CrushEvent
 import dev.ilgax.crushmobile.api.EventAction
 import dev.ilgax.crushmobile.api.WorkspaceConnection
 import dev.ilgax.crushmobile.api.model.Session
+import dev.ilgax.crushmobile.api.model.finish
 import dev.ilgax.crushmobile.api.model.Workspace
 import dev.ilgax.crushmobile.api.model.MCPPrompt
 import dev.ilgax.crushmobile.api.model.SkillInfo
@@ -23,6 +24,9 @@ import dev.ilgax.crushmobile.domain.offline.OutboxFlusher
 import dev.ilgax.crushmobile.domain.offline.OutboxStore
 import dev.ilgax.crushmobile.domain.offline.SessionDrafts
 import dev.ilgax.crushmobile.domain.offline.SnapshotStore
+import dev.ilgax.crushmobile.domain.session.SeenStore
+import dev.ilgax.crushmobile.domain.session.SessionStatus
+import dev.ilgax.crushmobile.domain.session.SessionStatusTracker
 import dev.ilgax.crushmobile.domain.settings.ConfigBackend
 import dev.ilgax.crushmobile.domain.settings.ConfigFileSource
 import dev.ilgax.crushmobile.domain.settings.ConfigScope
@@ -54,6 +58,7 @@ public class OfflineBinding(
     public val outbox: OutboxStore? = null,
     public val drafts: DraftStore? = null,
     public val snapshots: SnapshotStore? = null,
+    public val seen: SeenStore? = null,
 )
 
 /**
@@ -130,6 +135,15 @@ public class WorkspaceSession internal constructor(
     /** Top-level sessions, most recently updated first. */
     public val sessions: StateFlow<List<Session>> = _sessions.asStateFlow()
 
+    private val seenDebounce = Debouncer(scope, SEEN_DEBOUNCE_MS)
+    private val tracker = SessionStatusTracker { seen ->
+        val o = offline; val store = o?.seen
+        if (o != null && store != null) seenDebounce.submit { runCatching { store.save(o.connectionId, path, seen) } }
+    }
+
+    /** Which sessions are working, need you or have news (D59); the dots of the drawer and the menu button. */
+    public val status: StateFlow<SessionStatus> get() = tracker.state
+
     /** The input and permission mode (D54), shared by every session of the workspace. */
     public val modes: WorkspaceModes = WorkspaceModes(connection, api) {
         ((_config.value as? JsonObject)?.get("options") as? JsonObject)?.get("default_mode")
@@ -197,6 +211,7 @@ public class WorkspaceSession internal constructor(
 
     private var eventsJob: Job? = null
     private var errorJob: Job? = null
+    private var credentialJob: Job? = null
 
     /** The Crush palette for [config] (D26). */
     public fun palette(config: JsonElement?): CrushPalette = ThemeResolver.fromConfig(config)
@@ -205,10 +220,11 @@ public class WorkspaceSession internal constructor(
         // UNDISPATCHED: the collector must be subscribed before the stream attaches (no replay).
         eventsJob = scope.launch(start = CoroutineStart.UNDISPATCHED) { connection.events.collect(::onEvent) }
         errorJob = scope.launch { connection.agentInitError.collect { _agentError.value = it } }
+        credentialJob = scope.launch { _credential.collect { tracker.credential(it != null) } }
         startOutbox()
     }
 
-    internal fun stop() { eventsJob?.cancel(); errorJob?.cancel(); outboxJob?.cancel() }
+    internal fun stop() { eventsJob?.cancel(); errorJob?.cancel(); outboxJob?.cancel(); credentialJob?.cancel() }
 
     // ---- offline: outbox, drafts, snapshots (D58) ----
 
@@ -271,6 +287,7 @@ public class WorkspaceSession internal constructor(
         runCatching { modes.refresh() }
         checkNeedsInit()
         runCatching { settings.reloadScopes() }
+        offline?.let { o -> o.seen?.let { st -> runCatching { tracker.loadSeen(st.load(o.connectionId, path)) } } }
         runCatching { refreshSessions() }
     }
 
@@ -284,12 +301,31 @@ public class WorkspaceSession internal constructor(
             is CrushEvent.SessionChanged -> {
                 val s = e.session
                 if (s.parentSessionId.isNotEmpty()) return
+                // Session events carry no busy flag; keep what is known.
+                val known = _sessions.value.firstOrNull { it.id == s.id }
                 _sessions.value = when (e.action) {
                     EventAction.Deleted -> _sessions.value.filter { it.id != s.id }
-                    else -> sorted(_sessions.value.filter { it.id != s.id } + s)
+                    else -> sorted(_sessions.value.filter { it.id != s.id } + s.copy(isBusy = known?.isBusy ?: false))
                 }
+                tracker.changed(s, e.action == EventAction.Deleted)
                 scheduleSessionsSnapshot()
             }
+            is CrushEvent.MessageChanged -> {
+                val m = e.message
+                if (e.action != EventAction.Deleted && m.role == "assistant" && m.finish == null) markBusy(m.sessionId)
+            }
+            is CrushEvent.RunCompleted -> {
+                tracker.runCompleted(e.run.sessionId)
+                _sessions.value = _sessions.value.map { if (it.id == e.run.sessionId) it.copy(isBusy = false) else it }
+                // A queued prompt may have started the next run; the list knows.
+                runCatching { refreshSessions() }
+            }
+            is CrushEvent.PermissionRequested ->
+                tracker.need(e.request.sessionId, "p" + e.request.toolCallId, e.action != EventAction.Deleted)
+            is CrushEvent.PermissionNotified -> tracker.need(e.notification.sessionId, "p" + e.notification.toolCallId, false)
+            is CrushEvent.QuestionBatchRequested ->
+                tracker.need(e.request.sessionId, "q" + e.request.id, e.action != EventAction.Deleted)
+            is CrushEvent.QuestionBatchNotified -> tracker.need(e.notification.sessionId, "q" + e.notification.batchId, false)
             is CrushEvent.PinentryPromptRequested ->
                 if (e.action == EventAction.Deleted) closeCredential(e.request.id) else _credential.value = CredentialPrompt.Pinentry(e.request)
             is CrushEvent.PinentryPromptNotified -> closeCredential(e.notification.requestId)
@@ -306,6 +342,7 @@ public class WorkspaceSession internal constructor(
             is CrushEvent.UpdateAvailableEvent -> _update.value = e.update
             is CrushEvent.ConfigChangedEvent -> runCatching { refreshConfig() }
             is CrushEvent.Reconnected -> {
+                tracker.clearNeeds()
                 runCatching { refreshSessions() }
                 runCatching { refreshConfig() }
                 runCatching { modes.refresh() }
@@ -346,10 +383,16 @@ public class WorkspaceSession internal constructor(
         }
     }
 
+    private fun markBusy(id: String) {
+        tracker.running(id)
+        if (_sessions.value.any { it.id == id && !it.isBusy }) _sessions.value = _sessions.value.map { if (it.id == id) it.copy(isBusy = true) else it }
+    }
+
     private fun sorted(l: List<Session>) = l.sortedByDescending { it.updatedAt }
 
     public suspend fun refreshSessions() {
         _sessions.value = sorted(connection.withWorkspace { api.listSessions(it) }.filter { it.parentSessionId.isEmpty() })
+        tracker.replace(_sessions.value)
         sessionsLoaded = true
         scheduleSessionsSnapshot()
     }
@@ -374,6 +417,7 @@ public class WorkspaceSession internal constructor(
      */
     public suspend fun openChat(sessionId: String): ChatController {
         val snaps = offline?.snapshots
+        tracker.view(sessionId)
         val chat = ChatController(
             connection, api, sessionId, scope, modes, chatOutbox(),
             snaps?.let { st -> { snap -> st.saveTranscript(offline.connectionId, path, snap) } },
@@ -402,6 +446,7 @@ public class WorkspaceSession internal constructor(
 
 /** Crush's Hyper provider id (`hyper.Name`) and its embedded catalog defaults (`provider.json`). */
 private const val SNAPSHOT_DEBOUNCE_MS = 2_000L
+private const val SEEN_DEBOUNCE_MS = 1_000L
 private const val OUTBOX_RETRY_MS = 3_000L
 
 internal const val HYPER_PROVIDER_ID: String = "hyper"
