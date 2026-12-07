@@ -1,5 +1,6 @@
 package dev.ilgax.crushmobile.feature.chat
 
+import dev.ilgax.crushmobile.ui.components.GradientButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -209,7 +210,7 @@ private fun AgentNotReady(message: String, onRetry: () -> Unit, onTerminal: () -
             else message.ifBlank { "The agent could not start." },
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        if (missing) Button(onUsePrism, Modifier.fillMaxWidth()) { Text("Use Prism (Charm Hyper)") }
+        if (missing) GradientButton("Use Prism (Charm Hyper)", onUsePrism, Modifier.fillMaxWidth())
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (missing) {
                 OutlinedButton(onRetry) { Text("Retry") }
