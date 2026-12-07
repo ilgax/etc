@@ -1,93 +1,62 @@
 # feat(server): optional bearer token authentication
 
-## Problem
+Adds an optional shared token to `crush server`. When `CRUSH_SERVER_AUTH_TOKEN` is set, the server answers `401` to every request that doesn't carry it as `Authorization: Bearer <token>`, except `GET /v1/health`. Crush's own client sends the token from the same variable. If the variable isn't set, nothing changes.
 
-`crush server --host tcp://...` has no authentication. The docs say it
-plainly: anyone who can reach the port can do anything you can do in Crush.
-Unix sockets are protected by file permissions, but TCP is the only option for
-clients that live on another machine (a phone over Tailscale, a reverse
-proxy), and today that means exposing a shell-capable API to the whole network.
+## Context
 
-## What this does
+This is what #4092 asked for (thanks @sadi21863-bit), later moved to discussion #4107. I know the client/server mode is still being finished and documented, so this may overlap with work already in progress. I'm happy to adapt it to whatever shape you prefer, rebase it onto that work, or close it if it's already covered.
 
-An opt-in shared secret:
+## What changes
 
-- The server takes a token from `--token-file <path>`, then
-  `CRUSH_SERVER_TOKEN_FILE`, then `CRUSH_SERVER_TOKEN` (first one set wins; a
-  broken higher source is an error, never a silent fall back to a weaker one).
-- When a token is set, every request except `GET /v1/health` needs
-  `Authorization: Bearer <token>`. Otherwise: `401`, `WWW-Authenticate: Bearer`
-  and the usual `{"message": ...}` body. This includes the SSE endpoint.
-- Crush's own client (TUI, `crush run`, the version check, ...) sends the token
-  when given the same flag/variables. `--token-file` is also forwarded to a
-  server a client spawns on demand.
-- `crush server --generate-token <path>` writes 32 random bytes (base64url,
-  `0600`, never overwrites) and exits. Cheap, and avoids people reaching for
-  `echo secret`. `openssl rand` is documented as the alternative.
-- Starting on TCP without a token still works, but logs a warning.
+- New `CRUSH_SERVER_AUTH_TOKEN` environment variable, read by `crush server` and by the client commands (including the version check and the server restart check). A server the client spawns inherits it.
+- New `authHandler` in `internal/server/auth.go`, installed after the existing cross-origin check. Rejections return `401`, `WWW-Authenticate: Bearer` and the usual `{"message": ...}` body. The event stream is covered like any other route.
+- Tokens are compared as SHA-256 digests with `crypto/subtle`.
+- `client.SetAuthToken`, and a new `client.ErrUnauthorized` for `401` responses.
+- `VersionInfo` and `GetGlobalConfig` now check the response status. Before, a `401` (or any error) body would have been decoded into an empty value.
+- Docs: the Security section and environment variable table in `docs/server/01-index.md`, and a short note with a `curl` example in `docs/server/02-api.md`.
 
-## Design notes
+## What doesn't change
 
-- Middleware sits after the existing cross-origin/Host check, so browser and
-  DNS-rebinding requests are rejected first. It follows the `crossOriginHandler`
-  pattern.
-- Comparison is `crypto/subtle.ConstantTimeCompare` over SHA-256 digests of
-  both sides, so neither the contents nor the length of the token leaks through
-  timing. Only the digest is kept in memory on the server.
-- Only health is exempt: it reveals nothing but liveness and clients poll it
-  before they can authenticate. `/v1/version` is not exempt (it names the exact
-  build), nor are the docs. Easy to loosen if maintainers prefer.
-- Token files must not be accessible to group/other on Unix (`ssh` style
-  check); the server and client refuse to start otherwise rather than warn,
-  because a warning on a secret scrolls past. No-op on Windows, where modes do
-  not describe access.
-- Tokens must be 16+ printable ASCII characters, surrounding whitespace is
-  trimmed.
-- The token is never logged; rejections log method and path only. The raw env
-  value is supported but documented as second best (leaks to child processes).
-- Client: `VersionInfo` and `GetGlobalConfig` did not check the status code and
-  would have decoded a 401 body into a zero value; they now do. 401 maps to a
-  new `ErrUnauthorized` whose message points at the token settings.
+- Default behavior: with no token set, requests are handled exactly as before.
+- Unix sockets and named pipes work as before. A token is also enforced there if one is set.
+- Health stays open, so readiness probing works without a token.
+- No new dependencies, flags or config file options.
 
-## Security considerations
+## Security notes
 
-- Plain HTTP does not encrypt the token. The docs say to use it over loopback,
-  an SSH tunnel, a VPN such as Tailscale, or behind a TLS reverse proxy.
-- This is a single shared secret: no per-client identity, rotation or revocation
-  beyond replacing the file and restarting. It is meant to close the "anyone on
-  the network" hole, not to be a full auth system.
-- No rate limiting or lockout on failed attempts. With a 256-bit generated
-  token that is not meaningful; short user-chosen tokens are limited by the
-  16-character minimum only.
-- On Unix sockets/named pipes a token is optional and enforced if set (defense
-  in depth); no warning there.
-
-## Compatibility
-
-Fully backward compatible: with no token configured nothing changes except the
-startup warning on TCP. New flags and variables only. Clients with a token talk
-to token-less servers fine (header ignored).
+- Plain HTTP doesn't encrypt the token. The docs say to use loopback, an SSH tunnel, a VPN such as Tailscale, or a reverse proxy with TLS.
+- It is a single shared secret, on purpose. There are no per-client identities, rotation or revocation beyond changing the variable and restarting.
+- There is no rate limiting. Use a long random token (the docs show `openssl rand -base64 32`).
+- Environment variables are visible to child processes of the server and client. This is the same trade-off as the other `CRUSH_*` variables.
 
 ## Testing
 
-- `internal/server/auth_test.go`: missing/wrong/right token, wrong scheme,
-  prefix/suffix of the token, case-insensitive scheme, health exempt (and only
-  `GET`), docs and unknown routes gated, SSE endpoint, Unix-socket enforcement,
-  401 body and headers, digest comparison, source precedence, no fall through,
-  validation, file permission check, `--generate-token` helper.
-- `internal/client/auth_test.go`: real TCP server and the real client, with no
-  token, a wrong token and the right token, including `SubscribeEvents`.
-- `go test ./internal/server/... ./internal/client/... ./internal/cmd/...
-  ./internal/workspace/...`, `go vet`, `go build ./...` pass.
-- `golangci-lint run --new-from-rev=main ./internal/...`: 0 issues.
+Run on 2026-12-07 against `origin/main` at 53032942:
 
-## Open questions for maintainers
+```
+go build ./...                                                          ok
+go vet ./internal/server/... ./internal/client/... ./internal/cmd/...   ok
+go test ./internal/server/... ./internal/client/... ./internal/cmd/... ./internal/workspace/...   ok
+golangci-lint run --new-from-rev=origin/main ./...                      0 issues
+```
 
-1. Should a token be mandatory on TCP (refuse to start without one, with an
-   explicit `--insecure`/opt-out)? I kept this opt-in to avoid breaking existing
-   setups; the warning is the first step.
-2. Should `/v1/version` be exempt like health? I chose not to.
-3. Is `--generate-token` welcome, or should it be docs only?
-4. Should the minimum token length / charset rules be looser or dropped?
-5. Windows: should we check the file ACL instead of skipping the permission
-   check?
+`go vet ./...` reports one existing warning in `internal/csync/maps.go`, which this change doesn't touch.
+
+New tests:
+
+- `internal/server/auth_test.go`: missing, wrong, partial and right tokens, wrong scheme, case-insensitive scheme, health exempt (only for `GET`), docs, events and unknown routes gated, Unix socket, no token set.
+- `internal/client/auth_test.go`: the real client against a real TCP server with no token, a wrong token and the right token, including the event stream.
+
+## Open questions
+
+1. Is `CRUSH_SERVER_AUTH_TOKEN` the right name? It follows the other `CRUSH_SERVER_*` variables and the name suggested in #4092.
+2. Should `/v1/version` be open like health? I left it gated because it names the exact build.
+3. Should a token be required on TCP in the future? I kept it opt-in so existing setups keep working.
+
+## Possible follow-ups
+
+Left out to keep this small, and happy to add any of them:
+
+- A `--token-file` flag and `CRUSH_SERVER_AUTH_TOKEN_FILE`, so the secret doesn't have to live in the environment.
+- A `crush server --generate-token` helper.
+- A startup warning when listening on TCP without a token.

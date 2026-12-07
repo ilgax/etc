@@ -1,32 +1,25 @@
-From 0ba344de7bf38980e6d9374683e6c11ca269bcfb Mon Sep 17 00:00:00 2001
+From 9ac64157b227c0bdd52fc3390b1249e7336d7faf Mon Sep 17 00:00:00 2001
 From: Ilgax <ilgax@ilgax.dev>
-Date: Fri, 4 Dec 2026 14:12:07 +0000
+Date: Mon, 7 Dec 2026 11:48:11 +0000
 Subject: [PATCH 1/2] feat(server): optional bearer token authentication
 
-Add --token-file, CRUSH_SERVER_TOKEN_FILE and CRUSH_SERVER_TOKEN. When a
-token is set the server requires it on everything but GET /v1/health and
-the client sends it. Warn when listening on TCP without one.
 ---
- internal/client/auth_test.go         |  80 ++++++++++
- internal/client/client.go            |  18 +++
- internal/client/errors.go            |   7 +
- internal/cmd/root.go                 |  34 +++-
- internal/cmd/server.go               |  35 ++++-
- internal/server/auth.go              | 168 ++++++++++++++++++++
- internal/server/auth_perm_unix.go    |  25 +++
- internal/server/auth_perm_windows.go |   7 +
- internal/server/auth_test.go         | 222 +++++++++++++++++++++++++++
- internal/server/server.go            |   6 +-
- 10 files changed, 598 insertions(+), 4 deletions(-)
+ internal/client/auth_test.go | 80 ++++++++++++++++++++++++++++++++++++
+ internal/client/client.go    | 17 ++++++++
+ internal/client/errors.go    |  6 +++
+ internal/cmd/root.go         | 15 ++++++-
+ internal/cmd/server.go       |  5 +++
+ internal/server/auth.go      | 52 +++++++++++++++++++++++
+ internal/server/auth_test.go | 75 +++++++++++++++++++++++++++++++++
+ internal/server/server.go    |  6 ++-
+ 8 files changed, 253 insertions(+), 3 deletions(-)
  create mode 100644 internal/client/auth_test.go
  create mode 100644 internal/server/auth.go
- create mode 100644 internal/server/auth_perm_unix.go
- create mode 100644 internal/server/auth_perm_windows.go
  create mode 100644 internal/server/auth_test.go
 
 diff --git a/internal/client/auth_test.go b/internal/client/auth_test.go
 new file mode 100644
-index 00000000..b2b4eb0c
+index 00000000..b7a3a6d4
 --- /dev/null
 +++ b/internal/client/auth_test.go
 @@ -0,0 +1,80 @@
@@ -40,7 +33,7 @@ index 00000000..b2b4eb0c
 +	"github.com/stretchr/testify/require"
 +)
 +
-+const testToken = "s3cret-token-for-tests-0123456789"
++const testToken = "s3cret-token-for-tests"
 +
 +// startTCPServer serves a real server over TCP on a loopback port, with
 +// token required when it is not empty, and returns its address.
@@ -79,7 +72,7 @@ index 00000000..b2b4eb0c
 +		t.Parallel()
 +		c, err := NewClient("", "tcp", addr)
 +		require.NoError(t, err)
-+		c.SetAuthToken("wrong-token-0123456789")
++		c.SetAuthToken("wrong-token")
 +		_, err = c.VersionInfo(t.Context())
 +		require.ErrorIs(t, err, ErrUnauthorized)
 +	})
@@ -111,24 +104,23 @@ index 00000000..b2b4eb0c
 +	require.NoError(t, err)
 +}
 diff --git a/internal/client/client.go b/internal/client/client.go
-index 5cbda4d9..c346e03d 100644
+index 5cbda4d9..5fc18151 100644
 --- a/internal/client/client.go
 +++ b/internal/client/client.go
-@@ -29,6 +29,8 @@ type Client struct {
+@@ -29,6 +29,7 @@ type Client struct {
  	network  string
  	addr     string
  	clientID string
-+	// token, when set, is sent as a bearer token on every request.
-+	token string
++	token    string
  }
  
  // DefaultClient creates a new [Client] connected to the default server address.
-@@ -64,6 +66,12 @@ func NewClient(path, network, address string) (*Client, error) {
+@@ -64,6 +65,12 @@ func NewClient(path, network, address string) (*Client, error) {
  	return c, nil
  }
  
-+// SetAuthToken makes the client send token as a bearer token with every
-+// request. An empty token sends none.
++// SetAuthToken makes the client send token as a bearer token. An empty token
++// sends none.
 +func (c *Client) SetAuthToken(token string) {
 +	c.token = token
 +}
@@ -136,7 +128,7 @@ index 5cbda4d9..c346e03d 100644
  // Path returns the client's workspace filesystem path.
  func (c *Client) Path() string {
  	return c.path
-@@ -83,6 +91,9 @@ func (c *Client) GetGlobalConfig(ctx context.Context) (*config.Config, error) {
+@@ -83,6 +90,9 @@ func (c *Client) GetGlobalConfig(ctx context.Context) (*config.Config, error) {
  		return nil, err
  	}
  	defer rsp.Body.Close()
@@ -146,7 +138,7 @@ index 5cbda4d9..c346e03d 100644
  	if err := json.NewDecoder(rsp.Body).Decode(&cfg); err != nil {
  		return nil, err
  	}
-@@ -110,6 +121,9 @@ func (c *Client) VersionInfo(ctx context.Context) (*proto.VersionInfo, error) {
+@@ -110,6 +120,9 @@ func (c *Client) VersionInfo(ctx context.Context) (*proto.VersionInfo, error) {
  		return nil, err
  	}
  	defer rsp.Body.Close()
@@ -156,7 +148,7 @@ index 5cbda4d9..c346e03d 100644
  	if err := json.NewDecoder(rsp.Body).Decode(&vi); err != nil {
  		return nil, err
  	}
-@@ -289,6 +303,10 @@ func (c *Client) buildReq(ctx context.Context, method, url string, body io.Reade
+@@ -289,6 +302,10 @@ func (c *Client) buildReq(ctx context.Context, method, url string, body io.Reade
  		r.Header[http.CanonicalHeaderKey(k)] = v
  	}
  
@@ -168,22 +160,21 @@ index 5cbda4d9..c346e03d 100644
  	r.URL.Host = c.addr
  	if c.network == "npipe" || c.network == "unix" {
 diff --git a/internal/client/errors.go b/internal/client/errors.go
-index 14cfde91..03a48c80 100644
+index 14cfde91..188bbf84 100644
 --- a/internal/client/errors.go
 +++ b/internal/client/errors.go
-@@ -17,6 +17,11 @@ var (
+@@ -17,6 +17,10 @@ var (
  	// the same ID, which can never start succeeding again.
  	ErrNotFound = errors.New("not found")
  
-+	// ErrUnauthorized reports that the server answered 401: it requires a
-+	// bearer token the client did not send, or sent wrongly. Retrying
-+	// cannot help; the token has to be fixed.
-+	ErrUnauthorized = errors.New("unauthorized: check the server token (--token-file, CRUSH_SERVER_TOKEN_FILE or CRUSH_SERVER_TOKEN)")
++	// ErrUnauthorized reports that the server requires a bearer token the
++	// client did not send or sent wrongly.
++	ErrUnauthorized = errors.New("unauthorized: check CRUSH_SERVER_AUTH_TOKEN")
 +
  	// ErrServerBusy reports that the server declined to shut down
  	// because it is still hosting workspaces or is midway through
  	// creating one. A client asking a version-mismatched server to stand
-@@ -55,6 +60,8 @@ func checkStatus(rsp *http.Response, ok ...int) error {
+@@ -55,6 +59,8 @@ func checkStatus(rsp *http.Response, ok ...int) error {
  		err = fmt.Errorf("status code %d", rsp.StatusCode)
  	}
  	switch rsp.StatusCode {
@@ -193,45 +184,28 @@ index 14cfde91..03a48c80 100644
  		return fmt.Errorf("%w: %w", ErrNotFound, err)
  	case http.StatusServiceUnavailable:
 diff --git a/internal/cmd/root.go b/internal/cmd/root.go
-index 1b08fa56..2ea112c7 100644
+index 1b08fa56..f5181b8d 100644
 --- a/internal/cmd/root.go
 +++ b/internal/cmd/root.go
-@@ -61,6 +61,26 @@ var clientHost string
+@@ -61,6 +61,17 @@ var clientHost string
  // [takeResumeToken].
  var resumeToken string
  
-+// clientTokenFile is the --token-file flag: where a client reads the
-+// bearer token it sends to the server.
-+var clientTokenFile string
-+
 +// newAuthedClient returns a client for the server at hostURL that sends the
-+// bearer token from --token-file, $CRUSH_SERVER_TOKEN_FILE or
-+// $CRUSH_SERVER_TOKEN, when one is set.
++// token in $CRUSH_SERVER_AUTH_TOKEN, if set.
 +func newAuthedClient(path string, hostURL *url.URL) (*client.Client, error) {
-+	token, err := server.LoadToken(clientTokenFile)
-+	if err != nil {
-+		return nil, err
-+	}
 +	c, err := client.NewClient(path, hostURL.Scheme, hostURL.Host)
 +	if err != nil {
 +		return nil, err
 +	}
-+	c.SetAuthToken(token)
++	c.SetAuthToken(strings.TrimSpace(os.Getenv(server.TokenEnv)))
 +	return c, nil
 +}
 +
  // spawnedServerEnv marks a server that a client process started on its
  // behalf. Such a server shuts itself down once idle so it cannot outlive
  // the client; a server started explicitly with `crush server` has no such
-@@ -73,6 +93,7 @@ func init() {
- 	rootCmd.PersistentFlags().StringP("data-dir", "D", "", "Custom crush data directory")
- 	rootCmd.PersistentFlags().BoolP("debug", "d", false, "Debug")
- 	rootCmd.PersistentFlags().StringVarP(&clientHost, "host", "H", server.DefaultHost(), "Connect to a specific crush server host (for advanced users)")
-+	rootCmd.PersistentFlags().StringVar(&clientTokenFile, "token-file", "", "File holding the bearer token the server requires (also CRUSH_SERVER_TOKEN_FILE or CRUSH_SERVER_TOKEN)")
- 	rootCmd.Flags().BoolP("help", "h", false, "Help")
- 	rootCmd.PersistentFlags().CountP("yolo", "y", "Skip permission prompts: -y to stop being asked and block dangerous commands, -yy to allow them too")
- 	rootCmd.PersistentFlags().Bool("normal", false, "Ask before running commands that need permission, overriding a yolo or sysadmin default_mode")
-@@ -650,7 +671,7 @@ func connectToServer(cmd *cobra.Command) (*client.Client, *proto.Workspace, func
+@@ -650,7 +661,7 @@ func connectToServer(cmd *cobra.Command) (*client.Client, *proto.Workspace, func
  		return nil, nil, nil, err
  	}
  
@@ -240,7 +214,7 @@ index 1b08fa56..2ea112c7 100644
  	if err != nil {
  		return nil, nil, nil, err
  	}
-@@ -1182,7 +1203,7 @@ var versionCheckTimeout = 5 * time.Second
+@@ -1182,7 +1193,7 @@ var versionCheckTimeout = 5 * time.Second
  // It returns restarted=true only when the server accepted the shutdown and
  // the caller must spawn a replacement.
  func restartIfStale(cmd *cobra.Command, hostURL *url.URL) (restarted bool, err error) {
@@ -249,211 +223,58 @@ index 1b08fa56..2ea112c7 100644
  	if err != nil {
  		return false, err
  	}
-@@ -1382,6 +1403,15 @@ var startDetachedServer = func(cmd *cobra.Command, hostURL *url.URL) (*spawnedSe
- 	if clientHost != server.DefaultHost() {
- 		cmdArgs = append(cmdArgs, "--host", hostURL.Scheme+"://"+hostURL.Host+hostURL.Path)
- 	}
-+	// The spawned server must require the token its client sends. The
-+	// environment variables reach it on their own; the flag does not.
-+	if clientTokenFile != "" {
-+		tokenFile, err := filepath.Abs(clientTokenFile)
-+		if err != nil {
-+			return nil, fmt.Errorf("invalid token file: %v", err)
-+		}
-+		cmdArgs = append(cmdArgs, "--token-file", tokenFile)
-+	}
- 
- 	stdoutPath := filepath.Join(chDir, "stdout.log")
- 	stderrPath := filepath.Join(chDir, "stderr.log")
 diff --git a/internal/cmd/server.go b/internal/cmd/server.go
-index 11a39875..ace7c2c2 100644
+index 11a39875..954986c4 100644
 --- a/internal/cmd/server.go
 +++ b/internal/cmd/server.go
-@@ -17,10 +17,16 @@ import (
- 	"github.com/spf13/cobra"
- )
+@@ -7,6 +7,7 @@ import (
+ 	"log/slog"
+ 	"os"
+ 	"os/signal"
++	"strings"
+ 	"syscall"
+ 	"time"
  
--var serverHost string
-+var (
-+	serverHost      string
-+	serverTokenFile string
-+	generateToken   string
-+)
- 
- func init() {
- 	serverCmd.Flags().StringVarP(&serverHost, "host", "H", server.DefaultHost(), "Server host  (HTTP, TCP or Unix socket)")
-+	serverCmd.Flags().StringVar(&serverTokenFile, "token-file", "", "File holding a bearer token every request must carry (also CRUSH_SERVER_TOKEN_FILE or CRUSH_SERVER_TOKEN)")
-+	serverCmd.Flags().StringVar(&generateToken, "generate-token", "", "Write a new random token to this file (mode 0600) and exit")
- 	rootCmd.AddCommand(serverCmd)
- }
- 
-@@ -40,6 +46,13 @@ Usage:
+@@ -40,6 +41,9 @@ Usage:
    # Serve over a Unix socket (default)
    crush server --host unix:///tmp/crush.sock
  
-+  # Require a bearer token (recommended over TCP)
-+  crush server --generate-token ~/.config/crush/server-token
-+  crush server --host tcp://127.0.0.1:8080 --token-file ~/.config/crush/server-token
-+
-+Clients send the same token when given the same --token-file, or when
-+CRUSH_SERVER_TOKEN_FILE or CRUSH_SERVER_TOKEN is set.
++  # Require a bearer token (clients read the same variable)
++  CRUSH_SERVER_AUTH_TOKEN=$(openssl rand -base64 32) crush server --host tcp://127.0.0.1:8080
 +
  While the server is running, browse the HTTP API docs at /v1/docs/
  (e.g. http://127.0.0.1:8080/v1/docs/). The OpenAPI 3.1 spec is served
  at /v1/docs/openapi.json.
-@@ -51,6 +64,19 @@ explicitly to close it. Unlike a server a client spawns on demand, one
- started this way does not reap itself or its workspaces when idle.
- `,
- 	RunE: func(cmd *cobra.Command, _ []string) error {
-+		if generateToken != "" {
-+			if _, err := server.GenerateTokenFile(generateToken); err != nil {
-+				return err
-+			}
-+			fmt.Fprintf(cmd.OutOrStdout(), "Wrote token to %s\n", generateToken)
-+			return nil
-+		}
-+
-+		token, err := server.LoadToken(serverTokenFile)
-+		if err != nil {
-+			return err
-+		}
-+
- 		dataDir, err := cmd.Flags().GetString("data-dir")
- 		if err != nil {
- 			return fmt.Errorf("failed to get data directory: %v", err)
-@@ -81,6 +107,13 @@ started this way does not reap itself or its workspaces when idle.
+@@ -81,6 +85,7 @@ started this way does not reap itself or its workspaces when idle.
  
  		srv := server.NewServer(cfg, hostURL.Scheme, hostURL.Host)
  		srv.SetLogger(slog.Default())
-+		srv.SetAuthToken(token)
-+		switch {
-+		case token != "":
-+			slog.Info("Requiring a bearer token", "network", hostURL.Scheme)
-+		case hostURL.Scheme == "tcp":
-+			slog.Warn("Listening on TCP without authentication: anyone who can reach this address can run commands as you. Use --token-file to require a token", "addr", serverHost)
-+		}
++		srv.SetAuthToken(strings.TrimSpace(os.Getenv(server.TokenEnv)))
  		if os.Getenv(spawnedServerEnv) == "" {
  			// Started explicitly: keep running when idle and keep hosted
  			// workspaces open for headless work whose caller exits.
 diff --git a/internal/server/auth.go b/internal/server/auth.go
 new file mode 100644
-index 00000000..23cec34a
+index 00000000..2c44a6c7
 --- /dev/null
 +++ b/internal/server/auth.go
-@@ -0,0 +1,168 @@
+@@ -0,0 +1,52 @@
 +package server
 +
 +import (
-+	"crypto/rand"
 +	"crypto/sha256"
 +	"crypto/subtle"
-+	"encoding/base64"
-+	"errors"
-+	"fmt"
 +	"net/http"
-+	"os"
 +	"strings"
 +)
 +
-+const (
-+	// TokenFileEnv names the environment variable that holds the path of a
-+	// file containing the bearer token.
-+	TokenFileEnv = "CRUSH_SERVER_TOKEN_FILE"
-+	// TokenEnv names the environment variable that holds the bearer token
-+	// itself. A token file is preferred: environment variables leak into
-+	// child processes and, on some systems, into process listings.
-+	TokenEnv = "CRUSH_SERVER_TOKEN"
++// TokenEnv names the environment variable holding the bearer token that
++// the server requires and clients send.
++const TokenEnv = "CRUSH_SERVER_AUTH_TOKEN"
 +
-+	// minTokenLen is the shortest token accepted. A generated token is 43
-+	// characters; this only stops obviously guessable ones.
-+	minTokenLen = 16
-+
-+	// generatedTokenBytes is the amount of randomness in a generated token.
-+	generatedTokenBytes = 32
-+
-+	// healthPath is the one path that answers without a token, so liveness
-+	// probes, load balancers and clients waiting for a server to come up
-+	// need no secret.
-+	healthPath = "/v1/health"
-+)
-+
-+// ErrInvalidToken is returned when a configured token is unusable.
-+var ErrInvalidToken = errors.New("invalid server token")
-+
-+// LoadToken resolves the server bearer token. The sources, in order of
-+// precedence, are the token file at tokenFile (the --token-file flag), the
-+// file named by $CRUSH_SERVER_TOKEN_FILE, and $CRUSH_SERVER_TOKEN. The
-+// first source that is set is the only one consulted: if it is unusable
-+// the error is returned rather than falling through to a weaker source.
-+//
-+// It returns an empty token when none is configured. On Unix, a token file
-+// readable by its group or by others is refused.
-+func LoadToken(tokenFile string) (string, error) {
-+	if tokenFile == "" {
-+		tokenFile = os.Getenv(TokenFileEnv)
-+	}
-+	if tokenFile != "" {
-+		return readTokenFile(tokenFile)
-+	}
-+	if raw := os.Getenv(TokenEnv); raw != "" {
-+		return validateToken(raw, TokenEnv)
-+	}
-+	return "", nil
-+}
-+
-+func readTokenFile(path string) (string, error) {
-+	if err := checkTokenFileMode(path); err != nil {
-+		return "", err
-+	}
-+	data, err := os.ReadFile(path)
-+	if err != nil {
-+		return "", fmt.Errorf("failed to read token file: %w", err)
-+	}
-+	return validateToken(string(data), path)
-+}
-+
-+// validateToken trims surrounding whitespace (files usually end in a
-+// newline) and checks the token can be sent in a header.
-+func validateToken(raw, source string) (string, error) {
-+	token := strings.TrimSpace(raw)
-+	if len(token) < minTokenLen {
-+		return "", fmt.Errorf("%w: %s must hold at least %d characters", ErrInvalidToken, source, minTokenLen)
-+	}
-+	for i := range len(token) {
-+		if c := token[i]; c <= ' ' || c >= 0x7f {
-+			return "", fmt.Errorf("%w: %s must be printable ASCII without spaces", ErrInvalidToken, source)
-+		}
-+	}
-+	return token, nil
-+}
-+
-+// GenerateTokenFile writes a new random token to path, which must not
-+// exist, readable only by the current user, and returns it.
-+func GenerateTokenFile(path string) (string, error) {
-+	buf := make([]byte, generatedTokenBytes)
-+	if _, err := rand.Read(buf); err != nil {
-+		return "", fmt.Errorf("failed to generate token: %w", err)
-+	}
-+	token := base64.RawURLEncoding.EncodeToString(buf)
-+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-+	if err != nil {
-+		return "", fmt.Errorf("failed to create token file: %w", err)
-+	}
-+	if _, err := f.WriteString(token + "\n"); err != nil {
-+		f.Close()
-+		_ = os.Remove(path)
-+		return "", fmt.Errorf("failed to write token file: %w", err)
-+	}
-+	if err := f.Close(); err != nil {
-+		_ = os.Remove(path)
-+		return "", fmt.Errorf("failed to write token file: %w", err)
-+	}
-+	return token, nil
-+}
-+
-+// SetAuthToken requires every request, except a health check, to carry
-+// the token as "Authorization: Bearer <token>". An empty token turns the
-+// requirement off. It must be called before the server starts serving.
++// SetAuthToken requires every request, except GET /v1/health, to carry the
++// token as "Authorization: Bearer <token>". An empty token turns the
++// requirement off. Call it before the server starts serving.
 +func (s *Server) SetAuthToken(token string) {
 +	if token == "" {
 +		s.authDigest = nil
@@ -463,33 +284,15 @@ index 00000000..23cec34a
 +	s.authDigest = d[:]
 +}
 +
-+// AuthRequired reports whether the server requires a bearer token.
-+func (s *Server) AuthRequired() bool {
-+	return s.authDigest != nil
-+}
-+
-+// Network returns the network the server listens on: "tcp", "unix" or
-+// "npipe".
-+func (s *Server) Network() string {
-+	return s.network
-+}
-+
-+// authHandler rejects requests without the configured bearer token. It
-+// runs after [Server.crossOriginHandler], so a browser-driven request is
-+// refused before the token is even considered.
-+//
-+// Health is the only exempt endpoint. It reveals nothing but whether the
-+// server is up, and clients poll it before they have a chance to
-+// authenticate. Everything else, including the version (which names the
-+// exact build), the docs and the event stream, needs the token.
++// authHandler rejects requests that lack the configured bearer token. Health
++// checks are exempt because clients poll them before they can authenticate.
 +func (s *Server) authHandler(next http.Handler) http.Handler {
 +	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-+		if s.authDigest == nil || (r.Method == http.MethodGet && r.URL.Path == healthPath) {
++		if s.authDigest == nil || (r.Method == http.MethodGet && r.URL.Path == "/v1/health") {
 +			next.ServeHTTP(w, r)
 +			return
 +		}
 +		if !s.validBearer(r.Header.Get("Authorization")) {
-+			s.logError(r, "Rejected unauthenticated request")
 +			w.Header().Set("WWW-Authenticate", "Bearer")
 +			jsonError(w, http.StatusUnauthorized, "missing or invalid bearer token")
 +			return
@@ -499,92 +302,39 @@ index 00000000..23cec34a
 +}
 +
 +// validBearer reports whether header is "Bearer <token>" with the right
-+// token. Both sides are hashed first so the comparison takes the same time
-+// whatever the length of what the client sent.
++// token. Digests are compared so the length of the token isn't leaked.
 +func (s *Server) validBearer(header string) bool {
 +	scheme, token, ok := strings.Cut(header, " ")
 +	if !ok || !strings.EqualFold(scheme, "Bearer") {
 +		return false
 +	}
-+	got := sha256.Sum256([]byte(strings.TrimSpace(token)))
++	got := sha256.Sum256([]byte(token))
 +	return subtle.ConstantTimeCompare(got[:], s.authDigest) == 1
 +}
-diff --git a/internal/server/auth_perm_unix.go b/internal/server/auth_perm_unix.go
-new file mode 100644
-index 00000000..3932351d
---- /dev/null
-+++ b/internal/server/auth_perm_unix.go
-@@ -0,0 +1,25 @@
-+//go:build !windows
-+
-+package server
-+
-+import (
-+	"fmt"
-+	"os"
-+)
-+
-+// checkTokenFileMode refuses a token file that anyone but its owner can
-+// read, the way ssh does for private keys.
-+func checkTokenFileMode(path string) error {
-+	info, err := os.Stat(path)
-+	if err != nil {
-+		return fmt.Errorf("failed to read token file: %w", err)
-+	}
-+	if !info.Mode().IsRegular() {
-+		return fmt.Errorf("%w: %s is not a regular file", ErrInvalidToken, path)
-+	}
-+	if perm := info.Mode().Perm(); perm&0o077 != 0 {
-+		return fmt.Errorf("%w: %s is accessible by others (mode %04o); run: chmod 600 %s",
-+			ErrInvalidToken, path, perm, path)
-+	}
-+	return nil
-+}
-diff --git a/internal/server/auth_perm_windows.go b/internal/server/auth_perm_windows.go
-new file mode 100644
-index 00000000..2f221bec
---- /dev/null
-+++ b/internal/server/auth_perm_windows.go
-@@ -0,0 +1,7 @@
-+//go:build windows
-+
-+package server
-+
-+// checkTokenFileMode does nothing on Windows, where file modes do not
-+// describe who can read a file.
-+func checkTokenFileMode(string) error { return nil }
 diff --git a/internal/server/auth_test.go b/internal/server/auth_test.go
 new file mode 100644
-index 00000000..4ad6f4ae
+index 00000000..cc736f2b
 --- /dev/null
 +++ b/internal/server/auth_test.go
-@@ -0,0 +1,222 @@
+@@ -0,0 +1,75 @@
 +package server
 +
 +import (
 +	"encoding/json"
 +	"net/http"
 +	"net/http/httptest"
-+	"os"
-+	"path/filepath"
-+	"runtime"
 +	"testing"
 +
 +	"github.com/charmbracelet/crush/internal/proto"
 +	"github.com/stretchr/testify/require"
 +)
 +
-+const testToken = "s3cret-token-for-tests-0123456789"
++const testToken = "s3cret-token-for-tests"
 +
-+func newAuthServer(t *testing.T, network, token string) *Server {
++func doAuthRequest(t *testing.T, token, network, method, path, authz string) *httptest.ResponseRecorder {
 +	t.Helper()
 +	srv := NewServer(nil, network, "127.0.0.1:4141")
 +	srv.SetAuthToken(token)
-+	return srv
-+}
-+
-+func doAuthRequest(t *testing.T, srv *Server, method, path, authz string) *httptest.ResponseRecorder {
-+	t.Helper()
 +	req := httptest.NewRequestWithContext(t.Context(), method, path, nil)
 +	req.Host = "127.0.0.1:4141"
 +	if authz != "" {
@@ -605,192 +355,53 @@ index 00000000..4ad6f4ae
 +		{"missing token", "GET", "/v1/version", "", http.StatusUnauthorized},
 +		{"wrong token", "GET", "/v1/version", "Bearer nope", http.StatusUnauthorized},
 +		{"wrong scheme", "GET", "/v1/version", "Basic " + testToken, http.StatusUnauthorized},
-+		{"token without scheme", "GET", "/v1/version", testToken, http.StatusUnauthorized},
++		{"no scheme", "GET", "/v1/version", testToken, http.StatusUnauthorized},
 +		{"prefix of token", "GET", "/v1/version", "Bearer " + testToken[:10], http.StatusUnauthorized},
 +		{"token with suffix", "GET", "/v1/version", "Bearer " + testToken + "x", http.StatusUnauthorized},
 +		{"right token", "GET", "/v1/version", "Bearer " + testToken, http.StatusOK},
 +		{"scheme is case-insensitive", "GET", "/v1/version", "bearer " + testToken, http.StatusOK},
 +		{"health needs no token", "GET", "/v1/health", "", http.StatusOK},
-+		{"health with wrong token still answers", "GET", "/v1/health", "Bearer nope", http.StatusOK},
++		{"POST to health needs a token", "POST", "/v1/health", "", http.StatusUnauthorized},
 +		{"docs need a token", "GET", "/v1/docs/openapi.json", "", http.StatusUnauthorized},
-+		{"docs with token", "GET", "/v1/docs/openapi.json", "Bearer " + testToken, http.StatusOK},
 +		{"events need a token", "GET", "/v1/workspaces/x/events", "", http.StatusUnauthorized},
 +		{"unknown route needs a token", "GET", "/v1/nope", "", http.StatusUnauthorized},
-+		{"POST to health needs a token", "POST", "/v1/health", "", http.StatusUnauthorized},
-+		{"control needs a token", "POST", "/v1/control", "", http.StatusUnauthorized},
 +	} {
 +		t.Run(tc.name, func(t *testing.T) {
 +			t.Parallel()
-+			rec := doAuthRequest(t, newAuthServer(t, "tcp", testToken), tc.method, tc.path, tc.authz)
++			rec := doAuthRequest(t, testToken, "tcp", tc.method, tc.path, tc.authz)
 +			require.Equal(t, tc.want, rec.Code)
 +			if tc.want != http.StatusUnauthorized {
 +				return
 +			}
 +			require.Equal(t, "Bearer", rec.Header().Get("WWW-Authenticate"))
-+			require.Equal(t, "application/json", rec.Header().Get("Content-Type"))
 +			var e proto.Error
 +			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &e))
 +			require.NotEmpty(t, e.Message)
-+			require.NotContains(t, rec.Body.String(), testToken)
 +		})
 +	}
 +}
 +
-+// TestAuthHandler_SSEEndpoint checks the event stream is gated like any
-+// other route. The stream itself is covered by the e2e client test.
-+func TestAuthHandler_SSEEndpoint(t *testing.T) {
-+	t.Parallel()
-+	srv := newAuthServer(t, "tcp", testToken)
-+	path := "/v1/workspaces/missing/events?client_id=c1"
-+
-+	rec := doAuthRequest(t, srv, "GET", path, "")
-+	require.Equal(t, http.StatusUnauthorized, rec.Code)
-+
-+	// With the token the request reaches the handler, which does not know
-+	// the workspace.
-+	rec = doAuthRequest(t, srv, "GET", path, "Bearer "+testToken)
-+	require.NotEqual(t, http.StatusUnauthorized, rec.Code)
-+}
-+
 +func TestAuthHandler_NoTokenAllowsEverything(t *testing.T) {
 +	t.Parallel()
-+	srv := newAuthServer(t, "tcp", "")
-+	require.False(t, srv.AuthRequired())
-+	require.Equal(t, http.StatusOK, doAuthRequest(t, srv, "GET", "/v1/version", "").Code)
++	rec := doAuthRequest(t, "", "tcp", "GET", "/v1/version", "")
++	require.Equal(t, http.StatusOK, rec.Code)
 +}
 +
-+// TestAuthHandler_UnixSocketEnforcedWhenSet covers defense in depth: a
-+// token on a Unix socket server is enforced like on TCP.
-+func TestAuthHandler_UnixSocketEnforcedWhenSet(t *testing.T) {
++func TestAuthHandler_UnixSocket(t *testing.T) {
 +	t.Parallel()
-+	srv := newAuthServer(t, "unix", testToken)
-+	require.Equal(t, http.StatusUnauthorized, doAuthRequest(t, srv, "GET", "/v1/version", "").Code)
-+	require.Equal(t, http.StatusOK, doAuthRequest(t, srv, "GET", "/v1/version", "Bearer "+testToken).Code)
-+}
-+
-+// TestValidBearer_ComparesDigests guards the constant-time path: the
-+// comparison is over fixed-size digests, never the raw strings, so length
-+// differences cannot be observed.
-+func TestValidBearer_ComparesDigests(t *testing.T) {
-+	t.Parallel()
-+	srv := newAuthServer(t, "tcp", testToken)
-+	require.Len(t, srv.authDigest, 32)
-+	require.NotContains(t, string(srv.authDigest), testToken)
-+	require.True(t, srv.validBearer("Bearer "+testToken))
-+	require.False(t, srv.validBearer("Bearer "))
-+	require.False(t, srv.validBearer("Bearer"))
-+	require.False(t, srv.validBearer(""))
-+}
-+
-+func writeToken(t *testing.T, name, content string, mode os.FileMode) string {
-+	t.Helper()
-+	path := filepath.Join(t.TempDir(), name)
-+	require.NoError(t, os.WriteFile(path, []byte(content), mode))
-+	require.NoError(t, os.Chmod(path, mode))
-+	return path
-+}
-+
-+func TestLoadToken_Precedence(t *testing.T) {
-+	flagFile := writeToken(t, "flag", "flag-token-0123456789abc\n", 0o600)
-+	envFile := writeToken(t, "env", "envfile-token-0123456789a\n", 0o600)
-+
-+	got, err := LoadToken("")
-+	require.NoError(t, err)
-+	require.Empty(t, got, "no source means no token")
-+
-+	t.Setenv(TokenEnv, "raw-env-token-0123456789")
-+	got, err = LoadToken("")
-+	require.NoError(t, err)
-+	require.Equal(t, "raw-env-token-0123456789", got)
-+
-+	t.Setenv(TokenFileEnv, envFile)
-+	got, err = LoadToken("")
-+	require.NoError(t, err)
-+	require.Equal(t, "envfile-token-0123456789a", got, "file env beats raw env")
-+
-+	got, err = LoadToken(flagFile)
-+	require.NoError(t, err)
-+	require.Equal(t, "flag-token-0123456789abc", got, "flag beats both")
-+}
-+
-+// TestLoadToken_NoFallthrough checks a broken higher-precedence source is
-+// an error, not a silent downgrade to a lower one.
-+func TestLoadToken_NoFallthrough(t *testing.T) {
-+	t.Setenv(TokenEnv, "raw-env-token-0123456789")
-+	_, err := LoadToken(filepath.Join(t.TempDir(), "missing"))
-+	require.Error(t, err)
-+}
-+
-+func TestLoadToken_Validation(t *testing.T) {
-+	t.Setenv(TokenEnv, "short")
-+	_, err := LoadToken("")
-+	require.ErrorIs(t, err, ErrInvalidToken)
-+
-+	t.Setenv(TokenEnv, "has a space in it 0123456789")
-+	_, err = LoadToken("")
-+	require.ErrorIs(t, err, ErrInvalidToken)
-+
-+	empty := writeToken(t, "empty", "\n", 0o600)
-+	_, err = LoadToken(empty)
-+	require.ErrorIs(t, err, ErrInvalidToken)
-+}
-+
-+func TestLoadToken_FilePermissions(t *testing.T) {
-+	if runtime.GOOS == "windows" {
-+		t.Skip("file modes do not describe access on Windows")
-+	}
-+	for _, mode := range []os.FileMode{0o640, 0o604, 0o644, 0o660} {
-+		path := writeToken(t, "tok", testToken, mode)
-+		_, err := LoadToken(path)
-+		require.ErrorIs(t, err, ErrInvalidToken, "mode %04o", mode)
-+		require.Contains(t, err.Error(), "chmod 600")
-+		require.NotContains(t, err.Error(), testToken)
-+	}
-+	for _, mode := range []os.FileMode{0o600, 0o400} {
-+		path := writeToken(t, "tok", testToken, mode)
-+		got, err := LoadToken(path)
-+		require.NoError(t, err, "mode %04o", mode)
-+		require.Equal(t, testToken, got)
-+	}
-+
-+	_, err := LoadToken(t.TempDir())
-+	require.ErrorIs(t, err, ErrInvalidToken, "a directory is not a token file")
-+}
-+
-+func TestGenerateTokenFile(t *testing.T) {
-+	t.Parallel()
-+	path := filepath.Join(t.TempDir(), "token")
-+	token, err := GenerateTokenFile(path)
-+	require.NoError(t, err)
-+	require.Len(t, token, 43, "32 bytes in unpadded base64url")
-+
-+	if runtime.GOOS != "windows" {
-+		info, err := os.Stat(path)
-+		require.NoError(t, err)
-+		require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
-+	}
-+
-+	data, err := os.ReadFile(path)
-+	require.NoError(t, err)
-+	require.Equal(t, token+"\n", string(data))
-+
-+	loaded, err := LoadToken(path)
-+	require.NoError(t, err)
-+	require.Equal(t, token, loaded)
-+
-+	_, err = GenerateTokenFile(path)
-+	require.Error(t, err, "an existing file is never overwritten")
++	require.Equal(t, http.StatusUnauthorized, doAuthRequest(t, testToken, "unix", "GET", "/v1/version", "").Code)
++	require.Equal(t, http.StatusOK, doAuthRequest(t, testToken, "unix", "GET", "/v1/version", "Bearer "+testToken).Code)
 +}
 diff --git a/internal/server/server.go b/internal/server/server.go
-index b2e58301..480f56e6 100644
+index b2e58301..fc34fdd3 100644
 --- a/internal/server/server.go
 +++ b/internal/server/server.go
 @@ -119,6 +119,10 @@ type Server struct {
  	Addr    string
  	network string
  
-+	// authDigest is the SHA-256 of the bearer token, or nil when no token
-+	// is required. See [Server.SetAuthToken].
++	// authDigest is the SHA-256 of the bearer token, or nil when none is
++	// required.
 +	authDigest []byte
 +
  	h  *http.Server

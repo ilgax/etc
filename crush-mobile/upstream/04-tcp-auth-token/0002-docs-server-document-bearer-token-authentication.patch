@@ -1,15 +1,15 @@
-From 69b1929e04f1224bfedbb9c61d7f3938995175e6 Mon Sep 17 00:00:00 2001
+From 7b0d6d1002a2153a293164f93e28cbea4041eefe Mon Sep 17 00:00:00 2001
 From: Ilgax <ilgax@ilgax.dev>
-Date: Fri, 4 Dec 2026 14:12:07 +0000
+Date: Mon, 7 Dec 2026 11:48:11 +0000
 Subject: [PATCH 2/2] docs(server): document bearer token authentication
 
 ---
- docs/server/01-index.md | 63 ++++++++++++++++++++++++++++++++++++-----
- docs/server/02-api.md   | 12 ++++++++
- 2 files changed, 68 insertions(+), 7 deletions(-)
+ docs/server/01-index.md | 40 +++++++++++++++++++++++++++++++++-------
+ docs/server/02-api.md   |  9 +++++++++
+ 2 files changed, 42 insertions(+), 7 deletions(-)
 
 diff --git a/docs/server/01-index.md b/docs/server/01-index.md
-index a5d71825..bc63f13a 100644
+index a5d71825..fec697d7 100644
 --- a/docs/server/01-index.md
 +++ b/docs/server/01-index.md
 @@ -237,7 +237,7 @@ server stops.
@@ -17,29 +17,19 @@ index a5d71825..bc63f13a 100644
  | `unix://`  | `unix:///tmp/crush.sock`      | The default on macOS and Linux                |
  | `npipe://` | `npipe:////./pipe/crush.sock` | The default on Windows                        |
 -| `tcp://`   | `tcp://127.0.0.1:8080`        | No authentication; read [Security](#security) |
-+| `tcp://`   | `tcp://127.0.0.1:8080`        | Use a token; read [Security](#security)       |
++| `tcp://`   | `tcp://127.0.0.1:8080`        | Set a token; read [Security](#security)       |
  | `http://`  | `http://127.0.0.1:8080`       | Same as `tcp://`                              |
  
  Clients only start servers on their own for Unix sockets and named pipes. With
-@@ -307,6 +307,8 @@ last column says what they do on `crush server`.
- | `--data-dir`, `-D` | Where the project's data goes. Only the first window counts.                                        | Doesn't change where projects keep their data. |
- | `--cwd`, `-c`      | The project directory to open.                                                                      | Not used.                                      |
- | `--yolo`, `-y`     | The workspace's permission mode: `-y` for yolo, `-yy` for sysadmin. Only the first window counts.   | Not used.                                      |
-+| `--token-file`     | File holding the bearer token to send. See [Security](#security).                                   | File holding the token every request needs.    |
-+| `--generate-token` | Not used.                                                                                           | Writes a new random token to a file and exits. |
- 
- "Only the first window counts" means that when a project is already open, the
- workspace keeps the settings it was opened with. See
-@@ -320,6 +322,8 @@ workspace keeps the settings it was opened with. See
+@@ -320,6 +320,7 @@ workspace keeps the settings it was opened with. See
  | `CRUSH_SERVER_READY_TIMEOUT` | `2m`, or `10s`   | client  | How long a client waits for a server: `2m` for one it just started, `10s` for one already running. Takes a duration like `30s` or `2m`. |
  | `CRUSH_SERVER_IDLE_TIMEOUT`  | `60`             | server  | Seconds the server stays up after its last workspace closes. `0` means exit right away.                                                 |
  | `CRUSH_SERVER_DETACH_GRACE`  | `10`             | server  | Seconds the server waits for a client that dropped off to come back. `0` means don't wait.                                              |
-+| `CRUSH_SERVER_TOKEN_FILE`    | not set          | both    | Path of a file holding the bearer token. Same as `--token-file`, which wins over it. See [Security](#security).                         |
-+| `CRUSH_SERVER_TOKEN`         | not set          | both    | The bearer token itself. Prefer a file: variables leak into child processes. `CRUSH_SERVER_TOKEN_FILE` wins over it.                    |
++| `CRUSH_SERVER_AUTH_TOKEN`    | not set          | both    | A token the server requires on every request, and clients send. See [Security](#security).                                              |
  | `CRUSH_DATA_DIR`             | `.crush`         | server  | Where project data goes when the client doesn't pass `--data-dir`.                                                                      |
  | `CRUSH_SKIP_DATADIR_LOCK`    | off              | server  | Turns off the project lock file. Only for filesystems that don't support file locks.                                                    |
  | `CRUSH_CACHE_DIR`            | `~/.cache/crush` | both    | Where the server folders go. See [Files](#files).                                                                                       |
-@@ -384,9 +388,9 @@ they work whether a server is running or not.
+@@ -384,9 +385,9 @@ they work whether a server is running or not.
  
  ## Security
  
@@ -52,82 +42,59 @@ index a5d71825..bc63f13a 100644
  
  With a Unix socket, file permissions decide who can connect. The default socket
  goes in a per-user directory when there is one: `$XDG_RUNTIME_DIR` on Linux,
-@@ -394,9 +398,54 @@ goes in a per-user directory when there is one: `$XDG_RUNTIME_DIR` on Linux,
+@@ -394,9 +395,34 @@ goes in a per-user directory when there is one: `$XDG_RUNTIME_DIR` on Linux,
  people, check the socket's permissions.
  
  TCP has no such protection. Any process that can reach the port can connect,
 -including other people's processes on the same machine. If you use TCP anyway,
 -bind to `127.0.0.1`, never to `0.0.0.0` or a public address, and don't do it on
 -shared machines.
-+including other people's processes on the same machine. A server on TCP without
-+a token logs a warning when it starts. If you use TCP, set a token, and bind to
-+`127.0.0.1` rather than `0.0.0.0` or a public address unless something else
-+protects the port.
++including other people's processes on the same machine. If you use TCP, set a
++token, and bind to `127.0.0.1` rather than `0.0.0.0` or a public address unless
++something else protects the port.
 +
 +### Requiring a token
 +
-+Give the server a token and it answers `401` to any request that doesn't carry
-+it as `Authorization: Bearer <token>`. The one exception is `GET /v1/health`,
-+which tells you nothing but whether the server is up. Everything else needs the
-+token, including `/v1/version` and the API docs. A token works on Unix sockets
-+and named pipes too, though those don't need one.
-+
-+Make a token file, start the server with it, and give clients the same file:
++Set `CRUSH_SERVER_AUTH_TOKEN` and the server answers `401` to any request that
++doesn't carry it as `Authorization: Bearer <token>`. The exception is
++`GET /v1/health`, which only says whether the server is up. Clients send the
++token when the variable is set for them too:
 +
 +```bash
-+crush server --generate-token ~/.config/crush/server-token
++export CRUSH_SERVER_AUTH_TOKEN="$(openssl rand -base64 32)"
 +
 +# On the machine that hosts the server
-+crush server --host tcp://127.0.0.1:8080 --token-file ~/.config/crush/server-token
++crush server --host tcp://127.0.0.1:8080
 +
-+# On a client (copy the file there first)
-+crush --host tcp://127.0.0.1:8080 --token-file ~/.config/crush/server-token
++# On a client, with the same value
++crush --host tcp://127.0.0.1:8080
 +```
 +
-+`--generate-token` writes 32 random bytes, encoded as base64url, to a file that
-+only you can read, and refuses to overwrite an existing file. Without it,
-+`openssl rand -base64 32 > token && chmod 600 token` does the same. Any token of
-+at least 16 printable characters will do.
-+
-+Crush looks for the token in this order and uses the first it finds:
-+
-+1. `--token-file`
-+2. `CRUSH_SERVER_TOKEN_FILE`, the path of a token file
-+3. `CRUSH_SERVER_TOKEN`, the token itself
-+
-+If the one it picks can't be used, Crush stops with an error instead of trying
-+the next. On macOS and Linux it also refuses a token file that other users can
-+read, the way `ssh` does for private keys. Run `chmod 600` on it to fix that.
-+The server never logs the token.
-+
-+A client that starts a server for you (Unix sockets and named pipes only) hands
-+it the same token.
++A client that starts a server for you passes the variable on to it. The token
++works on Unix sockets and named pipes as well, though those don't need one.
 +
 +The token is sent as is, and plain HTTP doesn't encrypt it. Anyone who can see
-+the traffic can read it. Keep it on a network you trust, such as loopback, an SSH
-+tunnel, or a VPN like Tailscale, or put a reverse proxy with TLS in front of the
-+server.
++the traffic can read it. Keep it on a network you trust, such as loopback, an
++SSH tunnel, or a VPN like Tailscale, or put a reverse proxy with TLS in front
++of the server.
  
  ## Troubleshooting
  
 diff --git a/docs/server/02-api.md b/docs/server/02-api.md
-index 652c72a4..00263a35 100644
+index 652c72a4..009c3215 100644
 --- a/docs/server/02-api.md
 +++ b/docs/server/02-api.md
-@@ -37,6 +37,18 @@ pick:
+@@ -37,6 +37,15 @@ pick:
  crush server --host unix:///tmp/crush-dev.sock
  ```
  
-+To reach a server on TCP, use its address. If the server requires a token (see
-+[Security](/server/index#requiring-a-token)), send it as a bearer token with
-+every request. Without it, or with a wrong one, you get a `401` with a
-+`WWW-Authenticate: Bearer` header and the usual error body. Only
-+`GET /v1/health` is open. The event stream needs the header too.
++To reach a server on TCP, use its address. If the server has a token (see
++[Security](/server/index#requiring-a-token)), send it with every request,
++including the event stream. Without it you get a `401`. Only `GET /v1/health`
++is open.
 +
 +```bash
-+token="$(cat ~/.config/crush/server-token)"
-+
-+curl -H "Authorization: Bearer $token" http://127.0.0.1:8080/v1/version
++curl -H "Authorization: Bearer $CRUSH_SERVER_AUTH_TOKEN" http://127.0.0.1:8080/v1/version
 +```
 +
  For the exact body of every request and response, ask the server. `/v1/docs/`
