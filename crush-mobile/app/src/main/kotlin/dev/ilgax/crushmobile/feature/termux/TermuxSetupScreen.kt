@@ -66,7 +66,6 @@ import dev.ilgax.crushmobile.ui.components.SettingsGroup
 import dev.ilgax.crushmobile.ui.components.StatusChip
 import dev.ilgax.crushmobile.ui.components.rememberHaptics
 import dev.ilgax.crushmobile.ui.theme.CodeStyle
-import dev.ilgax.crushmobile.ui.theme.MonoLabel
 import dev.ilgax.crushmobile.ui.theme.crush
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -190,18 +189,10 @@ private fun StepRow(step: OnboardingStep, status: StepStatus, progress: Float? =
             Spacer(Modifier.width(8.dp))
             when (status) {
                 StepStatus.Pending -> StatusChip("pending", MaterialTheme.colorScheme.outline)
-                StepStatus.Running -> StatusChip("running", MaterialTheme.crush.warning, pulsing = true)
+                StepStatus.Running -> StatusChip(progress?.let { "${(it * 100).toInt()}%" } ?: "running", MaterialTheme.crush.warning, pulsing = true)
                 is StepStatus.Done -> StatusChip("done", MaterialTheme.crush.success)
                 is StepStatus.Skipped -> StatusChip("done", MaterialTheme.crush.success)
                 is StepStatus.Failed -> StatusChip("failed", MaterialTheme.colorScheme.error)
-            }
-        }
-        if (status is StepStatus.Running && progress != null) {
-            val shown by androidx.compose.animation.core.animateFloatAsState(progress, label = "download")
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                androidx.compose.material3.LinearProgressIndicator(progress = { shown }, Modifier.weight(1f))
-                Spacer(Modifier.width(12.dp))
-                Text("${(progress * 100).toInt()}%", style = MonoLabel)
             }
         }
         AnimatedVisibility(showLog && status is StepStatus.Failed) {
