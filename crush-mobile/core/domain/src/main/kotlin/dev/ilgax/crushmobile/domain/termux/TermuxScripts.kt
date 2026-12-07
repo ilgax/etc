@@ -127,16 +127,37 @@ public object TermuxScripts {
         mkdir -p "$APP/bin"
         TMP="$(mktemp -d)"
         # download.part / download.total sit at fixed paths so `downloadProgress` can poll them.
-        trap 'cd /; rm -rf "$TMP"; rm -f "$APP/download.part" "$APP/download.total"' EXIT
-        rm -f "$APP/download.part" "$APP/download.total"
+        # download.part survives a failed run so the next run resumes it (download.asset names
+        # the release it belongs to); it is only dropped once moved in, or when it is unusable.
+        trap 'cd /; rm -rf "$TMP"; rm -f "$APP/download.total"' EXIT
+        rm -f "$APP/download.total"
+        if [ "$(cat "$APP/download.asset" 2>/dev/null)" != "$ASSET" ]; then rm -f "$APP/download.part"; fi
+        printf '%s' "$ASSET" > "$APP/download.asset"
+        # Runs curl up to 5 times with a growing pause (RETRY_PAUSE seconds, x attempt); -C - continues a partial file.
+        fetch() {
+          n=1
+          while :; do
+            if curl -fsSL --connect-timeout 20 -C - -o "$1" "$2"; then return 0; fi
+            [ $n -ge 5 ] && { echo "Download failed after $n attempts: $2" >&2; return 1; }
+            echo "Network error, retrying ($n/5)"
+            sleep $((n * ${RETRY_PAUSE:-3})); n=$((n + 1))
+          done
+        }
         cd "$TMP"
         echo "Downloading checksums.txt"
-        curl -fsSL -o checksums.txt "$BASE/checksums.txt"
+        fetch checksums.txt "$BASE/checksums.txt"
         echo "Downloading $ASSET"
-        TOTAL="$(curl -fsSIL "$BASE/$ASSET" 2>/dev/null | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n }' || true)"
+        TOTAL="$(curl -fsSIL --connect-timeout 20 "$BASE/$ASSET" 2>/dev/null | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n }' || true)"
         printf '%s' "$TOTAL" > "$APP/download.total"
-        curl -fsSL -o "$APP/download.part" "$BASE/$ASSET"
+        HAVE=0
+        if [ -f "$APP/download.part" ]; then HAVE="$(wc -c < "$APP/download.part" | tr -d ' ')"; fi
+        if [ -n "$TOTAL" ] && [ "$HAVE" -gt "$TOTAL" ]; then rm -f "$APP/download.part"; HAVE=0; fi
+        if [ "$HAVE" -gt 0 ]; then echo "Resuming at $HAVE bytes"; fi
+        if [ -z "$TOTAL" ] || [ "$HAVE" -lt "$TOTAL" ]; then
+          fetch "$APP/download.part" "$BASE/$ASSET"
+        fi
         mv -f "$APP/download.part" "$ASSET"
+        rm -f "$APP/download.asset"
         rm -f "$APP/download.total"
         WANT="$(awk -v a="$ASSET" '$2 == a { print $1 }' checksums.txt)"
         if [ -z "$WANT" ] || [ "$(printf '%s\n' "$WANT" | wc -l)" -ne 1 ]; then
