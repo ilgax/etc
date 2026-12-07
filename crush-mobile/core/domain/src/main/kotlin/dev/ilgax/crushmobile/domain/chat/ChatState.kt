@@ -53,6 +53,8 @@ public data class ChatState(
     val planCardOpen: Boolean = false,
     /** A short info notice, e.g. the banner after a mode switch; clears itself. */
     val notice: String? = null,
+    /** Prompts of this session waiting in the outbox for a connection, or failed (D58). */
+    val outbox: List<dev.ilgax.crushmobile.domain.offline.OutboxItem> = emptyList(),
 )
 
 /** Folds server events into a [ChatState]. Pure, so it is unit-tested without a server. */

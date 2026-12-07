@@ -15,6 +15,14 @@ import dev.ilgax.crushmobile.domain.chat.CustomCommand
 import dev.ilgax.crushmobile.domain.chat.CustomCommands
 import dev.ilgax.crushmobile.domain.chat.PendingAttachment
 import dev.ilgax.crushmobile.domain.credential.CredentialPrompt
+import dev.ilgax.crushmobile.domain.offline.ChatOutbox
+import dev.ilgax.crushmobile.domain.offline.Debouncer
+import dev.ilgax.crushmobile.domain.offline.DraftKey
+import dev.ilgax.crushmobile.domain.offline.DraftStore
+import dev.ilgax.crushmobile.domain.offline.OutboxFlusher
+import dev.ilgax.crushmobile.domain.offline.OutboxStore
+import dev.ilgax.crushmobile.domain.offline.SessionDrafts
+import dev.ilgax.crushmobile.domain.offline.SnapshotStore
 import dev.ilgax.crushmobile.domain.settings.ConfigBackend
 import dev.ilgax.crushmobile.domain.settings.ConfigFileSource
 import dev.ilgax.crushmobile.domain.settings.ConfigScope
@@ -28,11 +36,25 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.delay
+import dev.ilgax.crushmobile.api.WorkspaceConnection.State as ConnState
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import java.io.IOException
+
+/** The stores a workspace files its offline data in (D58), with the id of the connection it belongs to. */
+public class OfflineBinding(
+    public val connectionId: String,
+    public val outbox: OutboxStore? = null,
+    public val drafts: DraftStore? = null,
+    public val snapshots: SnapshotStore? = null,
+)
 
 /**
  * An open workspace: the live session list, the workspace config (and so the Crush theme,
@@ -44,6 +66,7 @@ public class WorkspaceSession internal constructor(
     private val scope: CoroutineScope,
     files: ((WorkspaceSession) -> ConfigFileSource)? = null,
     commandFiles: ((WorkspaceSession) -> CommandFileSource)? = null,
+    private val offline: OfflineBinding? = null,
 ) {
     private val commandSource: CommandFileSource? = commandFiles?.invoke(this)
     public val path: String get() = connection.path
@@ -182,9 +205,64 @@ public class WorkspaceSession internal constructor(
         // UNDISPATCHED: the collector must be subscribed before the stream attaches (no replay).
         eventsJob = scope.launch(start = CoroutineStart.UNDISPATCHED) { connection.events.collect(::onEvent) }
         errorJob = scope.launch { connection.agentInitError.collect { _agentError.value = it } }
+        startOutbox()
     }
 
-    internal fun stop() { eventsJob?.cancel(); errorJob?.cancel() }
+    internal fun stop() { eventsJob?.cancel(); errorJob?.cancel(); outboxJob?.cancel() }
+
+    // ---- offline: outbox, drafts, snapshots (D58) ----
+
+    private var outboxJob: Job? = null
+    @Volatile private var sessionsLoaded = false
+    private val sessionsDebounce = Debouncer(scope, SNAPSHOT_DEBOUNCE_MS)
+
+    /** The outbox as the chat of this workspace files prompts in; null without a store. */
+    private fun chatOutbox(): ChatOutbox? = offline?.outbox?.let { ChatOutbox(it, offline.connectionId, path) }
+
+    /** The composer drafts of [sessionId] (null = a session that does not exist yet); null without a store. */
+    public fun drafts(sessionId: String?): SessionDrafts? {
+        val o = offline ?: return null
+        return o.drafts?.let { SessionDrafts(it, DraftKey(o.connectionId, path, sessionId), scope) }
+    }
+
+    private fun scheduleSessionsSnapshot() {
+        val o = offline ?: return
+        val store = o.snapshots ?: return
+        if (!sessionsLoaded) return
+        sessionsDebounce.submit { runCatching { store.saveSessions(o.connectionId, path, _sessions.value) } }
+    }
+
+    /**
+     * Sends the outbox when the connection is up and the agent ready: one prompt at a time, in order, the next one only
+     * after the server accepted the previous (a flush in progress is never cancelled, so nothing is sent twice).
+     */
+    private fun startOutbox() {
+        val o = offline ?: return
+        val store = o.outbox ?: return
+        val flusher = OutboxFlusher(store)
+        outboxJob = scope.launch {
+            combine(
+                connection.state, _agentError,
+                store.items.map { l -> l.count { it.connectionId == o.connectionId && it.workspace == path && !it.failed } },
+            ) { st, err, n -> st == ConnState.Connected && err == null && n > 0 }
+                .distinctUntilChanged().conflate()
+                .collect { due ->
+                    if (!due) return@collect
+                    while (connection.state.value == ConnState.Connected) {
+                        if (!sessionsLoaded) {
+                            try { refreshSessions() } catch (e: IOException) { delay(OUTBOX_RETRY_MS); continue }
+                        }
+                        val ready = try { connection.withWorkspace { api.getAgent(it) }.isReady } catch (e: IOException) { false }
+                        if (!ready) { delay(OUTBOX_RETRY_MS); continue }
+                        val out = flusher.flush(o.connectionId, path, { sid -> _sessions.value.any { it.id == sid } }) { item, atts ->
+                            connection.withWorkspace { api.sendPrompt(it, item.sessionId, item.id, item.prompt, atts.map { a -> a.toWire() }, item.hidden) }
+                        }
+                        if (out == OutboxFlusher.Outcome.Done) break
+                        delay(OUTBOX_RETRY_MS)
+                    }
+                }
+        }
+    }
 
     internal suspend fun afterOpen() {
         _config.value = connection.workspace.value?.config
@@ -210,6 +288,7 @@ public class WorkspaceSession internal constructor(
                     EventAction.Deleted -> _sessions.value.filter { it.id != s.id }
                     else -> sorted(_sessions.value.filter { it.id != s.id } + s)
                 }
+                scheduleSessionsSnapshot()
             }
             is CrushEvent.PinentryPromptRequested ->
                 if (e.action == EventAction.Deleted) closeCredential(e.request.id) else _credential.value = CredentialPrompt.Pinentry(e.request)
@@ -271,6 +350,8 @@ public class WorkspaceSession internal constructor(
 
     public suspend fun refreshSessions() {
         _sessions.value = sorted(connection.withWorkspace { api.listSessions(it) }.filter { it.parentSessionId.isEmpty() })
+        sessionsLoaded = true
+        scheduleSessionsSnapshot()
     }
 
     public suspend fun refreshConfig() {
@@ -292,7 +373,11 @@ public class WorkspaceSession internal constructor(
      * prompts and questions come here) and returns the controller that keeps its messages live.
      */
     public suspend fun openChat(sessionId: String): ChatController {
-        val chat = ChatController(connection, api, sessionId, scope, modes)
+        val snaps = offline?.snapshots
+        val chat = ChatController(
+            connection, api, sessionId, scope, modes, chatOutbox(),
+            snaps?.let { st -> { snap -> st.saveTranscript(offline.connectionId, path, snap) } },
+        )
         chat.start()
         try {
             connection.setCurrentSession(sessionId)
@@ -310,11 +395,15 @@ public class WorkspaceSession internal constructor(
     public suspend fun close() {
         eventsJob?.cancelAndJoin()
         errorJob?.cancelAndJoin()
+        outboxJob?.cancelAndJoin()
         connection.close()
     }
 }
 
 /** Crush's Hyper provider id (`hyper.Name`) and its embedded catalog defaults (`provider.json`). */
+private const val SNAPSHOT_DEBOUNCE_MS = 2_000L
+private const val OUTBOX_RETRY_MS = 3_000L
+
 internal const val HYPER_PROVIDER_ID: String = "hyper"
 internal const val PRISM_MODEL_ID: String = "prism"
 internal const val PRISM_FLASH_MODEL_ID: String = "prism-flash"
