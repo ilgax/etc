@@ -114,9 +114,11 @@ fun AppDrawer(vm: AppViewModel, closeDrawer: () -> Unit) {
                 items(profiles, key = { it.id }) { p ->
                     val conn = live[p.id]
                     val state = conn?.state?.collectAsStateWithLifecycle()?.value ?: ConnectionState.Disconnected
+                    val online by vm.online.collectAsStateWithLifecycle()
+                    val reconnecting = conn?.reconnecting?.collectAsStateWithLifecycle()?.value ?: false
                     Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp).clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainer)) {
                     ConnectionRow(
-                        p, state, selected = p.id == selected,
+                        p, state, selected = p.id == selected, online = online, reconnecting = reconnecting,
                         onClick = { vm.selectProfile(p.id); closeDrawer() },
                         onEdit = { vm.navigate(Screen.EditConnection(p.id)); closeDrawer() },
                         onTermuxSetup = { vm.navigate(Screen.TermuxSetup); closeDrawer() },
@@ -206,6 +208,8 @@ private fun ConnectionRow(
     p: ConnectionProfile,
     state: ConnectionState,
     selected: Boolean,
+    online: Boolean,
+    reconnecting: Boolean,
     onClick: () -> Unit,
     onEdit: () -> Unit,
     onTermuxSetup: () -> Unit,
@@ -215,7 +219,11 @@ private fun ConnectionRow(
 ) {
     var menu by remember { mutableStateOf(false) }
     val (label, color) = when (state) {
-        is ConnectionState.Connected -> "connected" to MaterialTheme.crush.success
+        is ConnectionState.Connected -> when {
+            !online -> "offline" to MaterialTheme.colorScheme.outline
+            reconnecting -> "reconnecting" to MaterialTheme.crush.warning
+            else -> "connected" to MaterialTheme.crush.success
+        }
         is ConnectionState.Connecting -> "connecting" to MaterialTheme.crush.warning
         is ConnectionState.Failed -> "offline" to MaterialTheme.colorScheme.error
         ConnectionState.Disconnected -> "offline" to MaterialTheme.colorScheme.outline
@@ -238,7 +246,7 @@ private fun ConnectionRow(
                 style = MonoLabel.copy(letterSpacing = 0.sp, fontSize = 11.sp), color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            StatusChip(label, color, Modifier.padding(top = 4.dp), pulsing = state is ConnectionState.Connecting)
+            StatusChip(label, color, Modifier.padding(top = 4.dp), pulsing = state is ConnectionState.Connecting || (state is ConnectionState.Connected && online && reconnecting))
         }
         IconButton(onClick = { menu = true }) {
             Icon(Icons.Filled.MoreVert, "More")
