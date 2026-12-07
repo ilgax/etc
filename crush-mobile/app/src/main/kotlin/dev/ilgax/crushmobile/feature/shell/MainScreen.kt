@@ -147,13 +147,12 @@ fun MainScreen(vm: AppViewModel) {
             Column(Modifier.fillMaxSize().padding(padding)) {
                 when {
                     profiles.isEmpty() -> EmptyState(
-                        null, "Connect Crush to a machine",
-                        "No connections",
+                        null, "No connections",
                         primaryLabel = "Add SSH server", onPrimary = { vm.navigate(Screen.EditConnection(null)) },
                         secondaryLabel = "Set up Termux on this device", onSecondary = { vm.navigate(Screen.TermuxSetup) },
                     )
                     profile == null -> EmptyState(
-                        Icons.Filled.Menu, "Pick a connection", "No connection",
+                        Icons.Filled.Menu, "No connection",
                         primaryLabel = "Open menu", onPrimary = { scope.launch { drawer.open() } },
                     )
                     else -> when (val cs = connState) {
@@ -224,7 +223,7 @@ private fun ConnectedChat(
             is WorkspaceUi.Open -> when {
                 sessionLoading -> LoadingState("Loading the session")
                 chat == null -> EmptyState(
-                    Icons.Filled.Add, "No session yet", "No sessions",
+                    Icons.Filled.Add, "No sessions",
                     primaryLabel = "New session", onPrimary = vm::newSession,
                 )
                 else -> ChatScreen(
