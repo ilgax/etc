@@ -2,8 +2,8 @@
 
 ## Where things are
 
-- Fork branch: `ilgax/crush` branch `feat/tcp-auth-token`, head `7b0d6d10` (two commits).
-- Based on `origin/main` (charmbracelet/crush) at `53032942` ("chore: auto-update files"), fetched 2026-12-07.
+- Fork branch: `ilgax/crush` branch `feat/tcp-auth-token`, head `752a8185` (two commits).
+- Based on `origin/main` (charmbracelet/crush) at `370a12fc` ("feat: add per-provider session_affinity_header for gateway routing (#4553)"), fetched 2026-12-07.
 - Local clone: `scratchpad/crush-up`, worktree `scratchpad/wt/4-tcp-auth-token`, local branch `proposal/4-tcp-auth-token`.
 - Patches: `0001` (feat) and `0002` (docs), generated with `git format-patch origin/main`.
 

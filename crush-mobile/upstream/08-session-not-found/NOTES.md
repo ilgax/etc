@@ -2,8 +2,8 @@
 
 ## Where things are
 
-- Fork branch: `ilgax/crush` branch `fix/session-not-found`, head `e02d2a9f` (one commit).
-- Based on `origin/main` (charmbracelet/crush) at `53032942` ("chore: auto-update files"), fetched 2026-12-07.
+- Fork branch: `ilgax/crush` branch `fix/session-not-found`, head `e386d1d8` (one commit).
+- Based on `origin/main` (charmbracelet/crush) at `370a12fc` ("feat: add per-provider session_affinity_header for gateway routing (#4553)"), fetched 2026-12-07.
 - Local clone: `scratchpad/crush-up`, worktree `scratchpad/wt/8-session-not-found`, local branch `proposal/8-session-not-found`.
 - Patch: `0001`, generated with `git format-patch origin/main`.
 

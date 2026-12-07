@@ -36,7 +36,7 @@ This is what #4092 asked for (thanks @sadi21863-bit), later moved to discussion 
 
 ## Testing
 
-Run on 2026-12-07 against `origin/main` at 53032942:
+Run on 2026-12-07 against `origin/main` at 370a12fc:
 
 ```
 go build ./...                                                          ok

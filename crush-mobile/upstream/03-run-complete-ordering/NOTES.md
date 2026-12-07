@@ -2,8 +2,8 @@
 
 ## Where things are
 
-- Fork branch: `ilgax/crush` branch `fix/run-complete-ordering`, head `b2e3e1fe` (one commit).
-- Based on `origin/main` (charmbracelet/crush) at `53032942` ("chore: auto-update files"), fetched 2026-12-07.
+- Fork branch: `ilgax/crush` branch `fix/run-complete-ordering`, head `0beba906` (one commit).
+- Based on `origin/main` (charmbracelet/crush) at `370a12fc` ("feat: add per-provider session_affinity_header for gateway routing (#4553)"), fetched 2026-12-07.
 - Local clone: `scratchpad/crush-up`, worktree `scratchpad/wt/3-run-complete-ordering`, local branch `proposal/3-run-complete-ordering`.
 - Patch: `0001`, generated with `git format-patch origin/main`.
 

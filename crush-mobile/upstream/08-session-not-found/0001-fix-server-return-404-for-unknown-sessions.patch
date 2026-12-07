@@ -1,4 +1,4 @@
-From e02d2a9facc354fb4f527e28efcfdbac62f5e053 Mon Sep 17 00:00:00 2001
+From e386d1d88134d2e2380a2130ecd8913e6816c50f Mon Sep 17 00:00:00 2001
 From: Ilgax <ilgax@ilgax.dev>
 Date: Mon, 7 Dec 2026 13:43:46 +0000
 Subject: [PATCH] fix(server): return 404 for unknown sessions

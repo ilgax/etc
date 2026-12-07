@@ -20,7 +20,7 @@ curl -s -w ' [%{http_code}]\n' $B/agent/sessions/no-such-session
 curl -s -w ' [%{http_code}]\n' -X PUT $B/sessions/no-such-session -d '{"id":"no-such-session","title":"x"}'
 ```
 
-Before (`origin/main` at 53032942), each line prints:
+Before (`origin/main` at 370a12fc), each line prints:
 
 ```
 {"message":"sql: no rows in result set"}
@@ -53,7 +53,7 @@ After (this branch), each line prints:
 
 ## Testing
 
-Run on 2026-12-07 against `origin/main` at 53032942:
+Run on 2026-12-07 against `origin/main` at 370a12fc:
 
 ```
 go build ./...                                                                ok

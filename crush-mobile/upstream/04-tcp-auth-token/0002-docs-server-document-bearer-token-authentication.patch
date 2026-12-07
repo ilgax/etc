@@ -1,4 +1,4 @@
-From 7b0d6d1002a2153a293164f93e28cbea4041eefe Mon Sep 17 00:00:00 2001
+From 752a81856c53841600227bb1382728b8f09006fe Mon Sep 17 00:00:00 2001
 From: Ilgax <ilgax@ilgax.dev>
 Date: Mon, 7 Dec 2026 11:48:11 +0000
 Subject: [PATCH 2/2] docs(server): document bearer token authentication

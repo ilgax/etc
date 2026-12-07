@@ -1,4 +1,4 @@
-From b2e3e1fe7b15362e430c78e25495a316c5eb14e0 Mon Sep 17 00:00:00 2001
+From 0beba906fed705a455f768e7cb6cbeb9e0043165 Mon Sep 17 00:00:00 2001
 From: Ilgax <ilgax@ilgax.dev>
 Date: Fri, 4 Dec 2026 14:14:50 +0000
 Subject: [PATCH] fix(app): deliver run_complete after the reply's message

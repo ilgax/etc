@@ -21,7 +21,7 @@ The window is small with a real model, so the regression test scripts a run: it 
    ```
 3. `go test -count=100 -run TestE2E_RunCompleteFollowsFinalMessageUpdate ./internal/server/`
 
-Before (`origin/main` at 53032942 plus that test): it fails 99 to 100 times out of 100:
+Before (`origin/main` at 370a12fc plus that test): it fails 99 to 100 times out of 100:
 
 ```
 --- FAIL: TestE2E_RunCompleteFollowsFinalMessageUpdate (0.00s)
@@ -51,7 +51,7 @@ The agent writes and flushes the final message (`messages.Update`, then `FlushAl
 
 ## Testing
 
-Run on 2026-12-07 against `origin/main` at 53032942:
+Run on 2026-12-07 against `origin/main` at 370a12fc:
 
 ```
 go build ./...                                                          ok
