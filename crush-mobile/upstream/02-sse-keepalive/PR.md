@@ -17,7 +17,7 @@ on a dead stream for minutes before it notices.
   It flushes like an event does and a failed write ends the stream the same way.
 - `CRUSH_SERVER_KEEPALIVE` sets the interval in seconds; `0` turns keepalives
   off. It's read once when the server starts, like the other timeouts. I didn't
-  add an `options.experimental` entry for it; say if you'd like one to match
+  add an `options.experimental` entry for it; one can be added to match
   `server_detach_grace`.
 - Crush's own client logged any line without a `data:` prefix as
   "Invalid event format". It now ignores comment lines.

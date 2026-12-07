@@ -7,7 +7,7 @@ Adds an optional shared token to `crush server`. When `CRUSH_SERVER_AUTH_TOKEN` 
 
 ## Context
 
-This is what #4092 asked for (thanks @sadi21863-bit), later moved to discussion #4107, where you said to open a PR. The client/server docs added in #4322 and #4530 describe TCP as having no authentication and recommend binding to `127.0.0.1`; this adds an opt-in way to require a token when that isn't enough. If you'd rather keep TCP unauthenticated or solve this another way, I'm happy to adapt or close it.
+This is what #4092 asked for (thanks @sadi21863-bit), later moved to discussion #4107 and approved there. The client/server docs added in #4322 and #4530 describe TCP as having no authentication and recommend binding to `127.0.0.1`; this adds an opt-in way to require a token when that isn't enough. Happy to adapt or close it if TCP should stay unauthenticated or this should be solved another way.
 
 ## What changes
 

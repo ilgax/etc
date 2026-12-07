@@ -72,4 +72,4 @@ New tests, both fail on `origin/main` and pass here:
 Left out to keep this small, and happy to add any of them:
 
 - A `client.ErrSessionNotFound` that is not an `ErrNotFound`, if client calls that take a session ID start using `checkStatus`, so a missing session isn't mistaken for a lost workspace.
-- `404` for the routes that answer `200` for unknown sessions (`auto-approve`, `notes`, `model`, the list-style reads). That changes behavior for working clients, so it is your call.
+- `404` for the routes that answer `200` for unknown sessions (`auto-approve`, `notes`, `model`, the list-style reads). That changes behavior for working clients, so it is left out here.

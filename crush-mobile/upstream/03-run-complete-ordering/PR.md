@@ -69,4 +69,4 @@ New tests:
 
 ## Open questions
 
-- If you would rather have a single ordered fan-in, or have the guarantee live closer to the message service, I'm happy to restructure.
+- Happy to restructure if a single ordered fan-in, or a guarantee closer to the message service, fits better.

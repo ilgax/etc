@@ -56,6 +56,6 @@ project better:
 - the bump policy for `api_version`,
 - whether the OpenAPI `info` block should carry the same number. I left it
   alone: it says `"1.0"` today and I did not want to mix two schemes without
-  your view.
+  agreement on it.
 
 `golangci-lint run --new-from-rev=main ./internal/...` reports 0 issues.
