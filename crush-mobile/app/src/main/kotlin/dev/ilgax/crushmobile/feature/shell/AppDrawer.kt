@@ -66,7 +66,6 @@ import dev.ilgax.crushmobile.ui.components.pulse
 import dev.ilgax.crushmobile.ui.components.rememberHaptics
 import dev.ilgax.crushmobile.ui.theme.MonoLabel
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.ui.unit.sp
 import dev.ilgax.crushmobile.ui.theme.crush
@@ -230,7 +229,7 @@ private fun ConnectionRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
-            if (p.kind == ProfileKind.LocalTermux) Icons.Filled.Phone else Icons.Filled.Lock, null, Modifier.size(24.dp),
+            if (p.kind == ProfileKind.LocalTermux) Icons.Filled.Phone else dev.ilgax.crushmobile.feature.chat.ChatIcons.Server, null, Modifier.size(24.dp),
             tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.width(14.dp))
