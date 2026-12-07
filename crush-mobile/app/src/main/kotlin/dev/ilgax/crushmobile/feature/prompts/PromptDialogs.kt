@@ -26,7 +26,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ilgax.crushmobile.domain.connection.PasswordAnswer
 import dev.ilgax.crushmobile.session.Prompt
 import dev.ilgax.crushmobile.session.PromptBridge
-import dev.ilgax.crushmobile.ui.theme.CodeStyle
+import dev.ilgax.crushmobile.ui.components.CodeBox
+import dev.ilgax.crushmobile.ui.components.GradientButton
+import dev.ilgax.crushmobile.ui.components.rememberHaptics
+import dev.ilgax.crushmobile.ui.theme.MonoLabel
 
 /** Dialogs for questions the SSH layer blocks on: unknown host key (TOFU, D23) and password (D30). */
 @Composable
@@ -41,6 +44,7 @@ fun PromptDialogs(bridge: PromptBridge) {
 
 @Composable
 private fun HostKeyDialog(p: Prompt.HostKey) {
+    val haptics = rememberHaptics()
     AlertDialog(
         onDismissRequest = { p.answer.complete(false) },
         title = { Text("Trust this server?") },
@@ -52,11 +56,11 @@ private fun HostKeyDialog(p: Prompt.HostKey) {
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Spacer(Modifier.height(12.dp))
-                Text(p.keyType, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(p.fingerprint, style = CodeStyle)
+                Text(p.keyType.uppercase(), Modifier.padding(bottom = 4.dp), style = MonoLabel, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                CodeBox(p.fingerprint)
             }
         },
-        confirmButton = { TextButton({ p.answer.complete(true) }) { Text("Trust and connect") } },
+        confirmButton = { GradientButton("Trust and connect", { haptics.confirm(); p.answer.complete(true) }) },
         dismissButton = { TextButton({ p.answer.complete(false) }) { Text("Cancel") } },
     )
 }
@@ -65,7 +69,8 @@ private fun HostKeyDialog(p: Prompt.HostKey) {
 private fun PasswordDialog(p: Prompt.Password) {
     var password by remember(p) { mutableStateOf("") }
     var remember by remember(p) { mutableStateOf(false) }
-    val done: () -> Unit = { p.answer.complete(PasswordAnswer(password.toCharArray(), remember)) }
+    val haptics = rememberHaptics()
+    val done: () -> Unit = { haptics.confirm(); p.answer.complete(PasswordAnswer(password.toCharArray(), remember)) }
     AlertDialog(
         onDismissRequest = { p.answer.complete(null) },
         title = { Text("SSH password") },
@@ -77,7 +82,7 @@ private fun PasswordDialog(p: Prompt.Password) {
                 )
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
-                    password, { password = it }, singleLine = true, label = { Text("Password") },
+                    password, { password = it }, shape = MaterialTheme.shapes.medium, singleLine = true, label = { Text("Password") },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 )
@@ -87,7 +92,7 @@ private fun PasswordDialog(p: Prompt.Password) {
                 }
             }
         },
-        confirmButton = { TextButton(done, enabled = password.isNotEmpty()) { Text("Log in") } },
+        confirmButton = { GradientButton("Log in", done, enabled = password.isNotEmpty()) },
         dismissButton = { TextButton({ p.answer.complete(null) }) { Text("Cancel") } },
     )
 }

@@ -18,7 +18,7 @@ import androidx.compose.ui.unit.dp
 import dev.ilgax.crushmobile.api.model.LSPClientInfo
 import dev.ilgax.crushmobile.domain.settings.Restart
 import dev.ilgax.crushmobile.domain.settings.SettingsCatalog
-import dev.ilgax.crushmobile.ui.components.SectionLabel
+import dev.ilgax.crushmobile.ui.components.GroupHeader
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -31,11 +31,11 @@ import kotlinx.serialization.json.jsonPrimitive
 fun OptionsPage(env: SettingsEnv) {
     val specs = listOf(SettingsCatalog.general, SettingsCatalog.terminalUi, SettingsCatalog.experimental, SettingsCatalog.lspGlobal)
     TieredBody(specs, emptyList(), env, "area/Options", more = {
-        SectionLabel("Language servers")
+        GroupHeader("Language servers")
         LspSection(env)
-        SectionLabel("Hooks")
+        GroupHeader("Hooks")
         EntityList(env, "hooks", SettingsCatalog.hooks, NewEntity("Add hook event", "command", "Command", build = { c -> JsonArray(listOf(JsonObject(mapOf("command" to JsonPrimitive(c))))) }), subtitle = { _, b -> "" })
-        SectionLabel("Custom tools")
+        GroupHeader("Custom tools")
         EntityList(
             env, "custom_tools", SettingsCatalog.customTool, NewEntity("Add custom tool", "command", "Command"),
             subtitle = { _, b -> (b?.get("description") as? JsonPrimitive)?.contentOrNull.orEmpty() },
@@ -98,11 +98,11 @@ fun OptionsEntityPage(id: String, name: String, env: SettingsEnv, onGone: () -> 
             val tool = SettingsCatalog.customTool
             val toolLevel = tool.copy(groups = tool.groups.map { g -> g.copy(settings = g.settings.filter { !it.path.contains(".actions.") }) }.filter { it.settings.isNotEmpty() })
             TieredBody(listOf(toolLevel), listOf(name), env, "entity/$id")
-            SectionLabel("Actions")
+            GroupHeader("Actions")
             val actions = (env.controller.value("custom_tools.*.actions", name) as? JsonObject)?.keys.orEmpty()
             val actionSettings = tool.settings.filter { it.path.contains(".actions.") }
             actions.forEach { act ->
-                SectionLabel(act)
+                GroupHeader(act)
                 actionSettings.forEach { st -> SettingRow(st, env.actions(st, listOf(name, act))) }
                 OutlinedButton({ env.scope.launch { env.controller.removeRaw(dev.ilgax.crushmobile.api.ConfigPath.of("custom_tools", name, "actions", act), Restart.Agent) } }) { Text("Remove action $act") }
             }

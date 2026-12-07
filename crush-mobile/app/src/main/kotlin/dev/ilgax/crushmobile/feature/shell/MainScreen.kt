@@ -50,6 +50,8 @@ import dev.ilgax.crushmobile.feature.terminal.TerminalScreen
 import dev.ilgax.crushmobile.ui.components.EmptyState
 import dev.ilgax.crushmobile.ui.components.ErrorState
 import dev.ilgax.crushmobile.ui.components.LoadingState
+import dev.ilgax.crushmobile.ui.theme.MonoLabel
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
 /** Chat / terminal area with the navigation drawer (D27). */
@@ -73,6 +75,7 @@ fun MainScreen(vm: AppViewModel) {
             onDismissRequest = vm::cancelCreateFolder,
             title = { Text("Create folder?") },
             text = { Text("Create ${f.absolute} on ${f.serverName}?") },
+            shape = MaterialTheme.shapes.extraLarge,
             confirmButton = { androidx.compose.material3.TextButton(vm::confirmCreateFolder) { Text("Create") } },
             dismissButton = { androidx.compose.material3.TextButton(vm::cancelCreateFolder) { Text("Cancel") } },
         )
@@ -121,7 +124,7 @@ fun MainScreen(vm: AppViewModel) {
                                 Text(sessionTitle ?: "New session", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
                                     listOfNotNull(folder, profile?.name).joinToString(" \u00b7 "),
-                                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    style = MonoLabel.copy(letterSpacing = 0.sp, fontSize = 11.sp), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 )
                             } else {
                                 Text(profile?.name ?: "Crush", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)

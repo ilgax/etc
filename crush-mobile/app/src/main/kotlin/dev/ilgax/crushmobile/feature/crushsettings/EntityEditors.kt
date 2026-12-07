@@ -36,7 +36,7 @@ import dev.ilgax.crushmobile.domain.settings.Restart
 import dev.ilgax.crushmobile.domain.settings.Setting
 import dev.ilgax.crushmobile.domain.settings.SettingsController
 import dev.ilgax.crushmobile.domain.settings.SettingsScreenSpec
-import dev.ilgax.crushmobile.ui.components.SectionLabel
+import dev.ilgax.crushmobile.ui.components.GroupHeader
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -64,7 +64,7 @@ fun EntityList(
     var adding by remember { mutableStateOf(false) }
     names.forEach { name ->
         val body = env.controller.value(mapPath)?.let { (it as? JsonObject)?.get(name) as? JsonObject }
-        Card(Modifier.fillMaxWidth().clickable { env.navigate("entity/${spec.id}/$name") }) {
+        Card(colors = settingsCardColors(), shape = SettingsCardShape, modifier = Modifier.fillMaxWidth().clickable { env.navigate("entity/${spec.id}/$name") }) {
             Column(Modifier.padding(12.dp)) {
                 Text(name, style = MaterialTheme.typography.titleSmall)
                 subtitle(name, body).takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -142,7 +142,7 @@ fun ObjectArrayEditor(
     fun save(list: List<JsonObject>) = env.scope.launch { env.controller.setRaw(arrayKey, JsonArray(list), restart) }
     if (inEffect > items.size) Text("Also in effect from the other scope: ${inEffect - items.size}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     items.forEachIndexed { i, el ->
-        Card(Modifier.fillMaxWidth().clickable { editing = i }) {
+        Card(colors = settingsCardColors(), shape = SettingsCardShape, modifier = Modifier.fillMaxWidth().clickable { editing = i }) {
             Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(title(el).ifBlank { "(unnamed)" }, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
                 IconButton({ save(items.take(i) + items.drop(i + 1)) }) { Icon(Icons.Filled.Close, "Remove") }
@@ -166,7 +166,7 @@ fun ObjectArrayEditor(
                         .groupBy { it.path.substring(prefix.length).substringBefore(".[]") }
                         .forEach { (arrRel, subs) ->
                             val arrPath = arrRel.split('.')
-                            SectionLabel(arrRel.substringAfterLast('.').replace('_', ' ').replaceFirstChar { it.uppercase() })
+                            GroupHeader(arrRel.substringAfterLast('.').replace('_', ' ').replaceFirstChar { it.uppercase() })
                             val rows = (draft.getAt(arrPath) as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
                             val subKeys = subs.map { it.path.substringAfterLast('.') to it }
                             rows.forEachIndexed { r, row ->
