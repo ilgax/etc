@@ -48,6 +48,7 @@ import dev.ilgax.crushmobile.domain.connection.ServerConnection
 import dev.ilgax.crushmobile.domain.profile.AppKey
 import dev.ilgax.crushmobile.domain.profile.ConnectionProfile
 import dev.ilgax.crushmobile.domain.profile.FolderDefaults
+import dev.ilgax.crushmobile.domain.profile.AppearanceSettings
 import dev.ilgax.crushmobile.domain.profile.FolderSettings
 import dev.ilgax.crushmobile.domain.profile.ProfileRepository
 import dev.ilgax.crushmobile.domain.profile.SecretStore
@@ -102,6 +103,7 @@ class SettingsViewModel @Inject constructor(
     private val secrets: SecretStore,
     private val repo: ProfileRepository,
     private val folders: FolderSettings,
+    private val appearance: AppearanceSettings,
     private val termux: TermuxRunCommand,
 ) : ViewModel() {
     private val _state = MutableStateFlow(SettingsState())
@@ -113,6 +115,9 @@ class SettingsViewModel @Inject constructor(
     val folderDefaults: StateFlow<FolderDefaults?> = folders.defaults
         .let { f -> kotlinx.coroutines.flow.flow { emit(f.first()) } }
         .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, null)
+
+    val amoled: StateFlow<Boolean> = appearance.amoled.stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, false)
+    fun setAmoled(on: Boolean) { viewModelScope.launch { appearance.setAmoled(on) } }
 
     fun setTermuxFolder(path: String) { viewModelScope.launch { folders.setTermux(path) } }
     fun setSshFolder(path: String) { viewModelScope.launch { folders.setSsh(path) } }
@@ -254,6 +259,11 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) 
 
             SettingsGroup("Appearance", footer = "The app follows the theme of the Crush workspace you have open (D26).") {
                 SettingsRow("Theme", subtitle = "From the open workspace", icon = Icons.Filled.Settings)
+                GroupDivider()
+                val amoled by vm.amoled.collectAsStateWithLifecycle()
+                SwitchRow(
+                    "AMOLED black", checked = amoled, onCheckedChange = vm::setAmoled, icon = Icons.Filled.Settings,
+                )
             }
 
             SettingsGroup(

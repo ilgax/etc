@@ -25,7 +25,8 @@ import dev.ilgax.crushmobile.ui.theme.CrushTheme
 fun AppRoot(vm: AppViewModel = hiltViewModel()) {
     val palette by vm.palette.collectAsStateWithLifecycle()
     val screen by vm.screen.collectAsStateWithLifecycle()
-    CrushTheme(palette) {
+    val amoled by vm.amoled.collectAsStateWithLifecycle()
+    CrushTheme(palette, amoled) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(Modifier.fillMaxSize()) {
                 when (val s = screen) {
