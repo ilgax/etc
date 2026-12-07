@@ -147,7 +147,7 @@ fun MainScreen(vm: AppViewModel) {
             Column(Modifier.fillMaxSize().padding(padding)) {
                 when {
                     profiles.isEmpty() -> EmptyState(
-                        Icons.Filled.Add, "Connect Crush to a machine",
+                        null, "Connect Crush to a machine",
                         "No connections",
                         primaryLabel = "Add SSH server", onPrimary = { vm.navigate(Screen.EditConnection(null)) },
                         secondaryLabel = "Set up Termux on this device", onSecondary = { vm.navigate(Screen.TermuxSetup) },

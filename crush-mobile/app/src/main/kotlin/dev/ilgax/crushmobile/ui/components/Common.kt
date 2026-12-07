@@ -39,7 +39,7 @@ import dev.ilgax.crushmobile.ui.theme.crush
 /** Centered illustration-less empty state: icon, title, body and up to two actions. */
 @Composable
 fun EmptyState(
-    icon: ImageVector,
+    icon: ImageVector?,
     title: String,
     body: String? = null,
     modifier: Modifier = Modifier,
@@ -56,10 +56,12 @@ fun EmptyState(
         Spacer(Modifier.height(10.dp))
         StripeDivider(Modifier.width(96.dp))
         Spacer(Modifier.height(20.dp))
-        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(64.dp)) {
-            Icon(icon, null, Modifier.padding(18.dp), tint = MaterialTheme.colorScheme.primary)
+        if (icon != null) {
+            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(64.dp)) {
+                Icon(icon, null, Modifier.padding(18.dp), tint = MaterialTheme.colorScheme.primary)
+            }
+            Spacer(Modifier.height(16.dp))
         }
-        Spacer(Modifier.height(16.dp))
         Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
         if (!body.isNullOrEmpty()) {
             Spacer(Modifier.height(8.dp))
