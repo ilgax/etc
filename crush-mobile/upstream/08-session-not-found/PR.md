@@ -1,117 +1,75 @@
 # fix(server): return 404 for unknown sessions
 
-## Bug
+- [x] I have read [`CONTRIBUTING.md`](https://github.com/charmbracelet/.github/blob/main/CONTRIBUTING.md).
+- [ ] I have created a discussion that was approved by a maintainer (for new features). Not needed: this is a bug fix.
 
-Asking the server for a session ID that does not exist answers `500` with
-`{"message":"sql: no rows in result set"}`:
+Asking the server for a session that doesn't exist answers `500` with the raw database error `sql: no rows in result set`. This returns `404` with `{"message":"session not found"}` instead, so a client can tell a missing session from a server failure.
 
-- `GET /v1/workspaces/{id}/sessions/{sid}`
-- `PUT /v1/workspaces/{id}/sessions/{sid}`
-- `DELETE /v1/workspaces/{id}/sessions/{sid}`
-- `GET /v1/workspaces/{id}/agent/sessions/{sid}`
-- `POST /v1/workspaces/{id}/agent/sessions/{sid}/summarize`
+I found no existing issue for this.
 
-Other routes with a session ID answered `200` with an empty result, so a
-client could not tell a typo or a deleted session from an empty one.
+## Steps to reproduce
 
-## Root cause
+```
+crush server --host tcp://127.0.0.1:18461 &
+ws=$(curl -s http://127.0.0.1:18461/v1/workspaces \
+  -d "{\"path\":\"$PWD\",\"client_id\":\"$(uuidgen)\"}" | jq -r .id)
+B=http://127.0.0.1:18461/v1/workspaces/$ws
+curl -s -w ' [%{http_code}]\n' $B/sessions/no-such-session
+curl -s -w ' [%{http_code}]\n' -X DELETE $B/sessions/no-such-session
+curl -s -w ' [%{http_code}]\n' $B/agent/sessions/no-such-session
+curl -s -w ' [%{http_code}]\n' -X PUT $B/sessions/no-such-session -d '{"id":"no-such-session","title":"x"}'
+```
 
-`session.Service` returns the `sql.ErrNoRows` from sqlc as is, and
-`handleError` in `internal/server/proto.go` only maps the `backend.Err*`
-sentinels, so it fell through to 500.
+Before (`origin/main` at 53032942), each line prints:
+
+```
+{"message":"sql: no rows in result set"}
+ [500]
+```
+
+After (this branch), each line prints:
+
+```
+{"message":"session not found"}
+ [404]
+```
+
+`POST /v1/workspaces/{id}/agent/sessions/{sid}/summarize` fails the same way once an agent is configured; the test below covers it. An unknown workspace still answers `404` with `workspace not found`.
+
+## Cause
+
+`session.Service` returns the `sql.ErrNoRows` from sqlc as is, and `handleError` in `internal/server/proto.go` only maps the `backend.Err*` sentinels, so it falls through to `500`.
 
 ## Fix
 
-- `session.ErrNotFound` ("session not found"). `Get`, `Save`, `SetChannel` and
-  `Delete` return it for a missing row. The error also unwraps to
-  `sql.ErrNoRows`, so the existing `errors.Is(err, sql.ErrNoRows)` checks in the
-  agent keep working.
-- `handleError` maps it to `404` with the fixed body
-  `{"message":"session not found"}`, however deep it was wrapped on the way up.
-- Client: see below.
-- `docs/server/02-api.md`: the 404 row and the recovery paragraph now say to
-  check `message`.
+- `session.ErrNotFound`. `Get`, `Save` and `Delete` return it for a missing row. The error still wraps `sql.ErrNoRows`, so the existing `errors.Is(err, sql.ErrNoRows)` checks in the agent keep working.
+- `handleError` maps it to `404` with the fixed message `session not found`, however deep it was wrapped on the way up.
+- `docs/server/02-api.md`: the `404` row now says "workspace or session; `message` says which", the `500` row no longer lists a missing session, and the workspace-recovery paragraph names the `workspace not found` message.
 
-## Routes
+## What doesn't change
 
-Only routes that already read or changed the session row now answer 404. The
-rest keep their behavior; changing it would be a separate decision.
+- Only routes that already failed with the database error change: `GET`, `PUT` and `DELETE` on `sessions/{sid}`, `GET agent/sessions/{sid}` and `POST agent/sessions/{sid}/summarize`. Routes that answer `200` with an empty result for an unknown session keep doing so.
+- The client is untouched. Its `ErrNotFound` (any `404`) means "the server forgot this workspace", and only calls that already use `checkStatus` act on it. None of them takes a session ID on a route changed here (`GetSession`, `GetAgentSessionInfo` and the other changed calls check `StatusCode != 200` themselves), so no client behavior changes.
 
-| Route | Before | After |
-| --- | --- | --- |
-| `GET sessions/{sid}` | 500 | 404 |
-| `PUT sessions/{sid}` | 500 | 404 |
-| `DELETE sessions/{sid}` | 500 | 404 |
-| `GET agent/sessions/{sid}` | 500 | 404 |
-| `POST agent/sessions/{sid}/summarize` | 500 | 404 |
-| `GET sessions/{sid}/history` | 200 `[]` | unchanged |
-| `GET sessions/{sid}/messages` | 200 `[]` | unchanged |
-| `GET sessions/{sid}/messages/user` | 200 `[]` | unchanged |
-| `GET sessions/{sid}/filetracker/files` | 200 `[]` | unchanged |
-| `POST sessions/{sid}/auto-approve` | 200 | unchanged |
-| `POST agent/sessions/{sid}/cancel` | 200 | unchanged |
-| `POST agent/sessions/{sid}/model` | 200 | unchanged |
-| `GET agent/sessions/{sid}/prompts/queued` | 200 `0` | unchanged |
-| `GET agent/sessions/{sid}/prompts/list` | 200 | unchanged |
-| `POST agent/sessions/{sid}/prompts/clear` | 200 | unchanged |
-| `POST agent/sessions/{sid}/notes` | 200 | unchanged |
-| `GET agent/sessions/{sid}/jobs/running` | 200 `0` | unchanged |
-| `POST agent/sessions/{sid}/shell` | 200 | unchanged |
-| `POST current-session` | 200 | unchanged |
+## Testing
 
-Why the unchanged ones stay:
-
-- The list-style reads and `cancel`, `queued`, `prompts/*` and `jobs/running`
-  have nothing to fail on and are cheap to poll; a deleted session simply has
-  nothing in it.
-- `model` is the TUI's model picker. If another window deleted the session, a
-  404 would now stop the pick from also saving the default model.
-- `shell` already treats a missing session as "run the command, skip saving it"
-  on purpose (`shell.PersistOutput`).
-- `auto-approve`, `notes` and `model` write only in-memory state keyed by the
-  ID. They would be better off checking the session, but that changes
-  behavior for working clients, so I left it out here.
-- `current-session` is a presence report and may name a session this window
-  still shows after another one deleted it.
-
-## Client compatibility
-
-The server already uses 404 for a missing workspace, and the client treats
-`client.ErrNotFound` (any 404) as "the server forgot this workspace". The
-event subscription loop re-registers the workspace on it, and
-`AgentReadyErr` turns it into `ErrWorkspaceGone`.
-
-Re-registering cannot bring a session back, so a session 404 must not look
-like that. `checkStatus` now looks at the message: `session not found` becomes
-the new `client.ErrSessionNotFound` and is not an `ErrNotFound`. Everything
-else keeps its meaning.
-
-Today only the subscription (`SubscribeEvents`) and the agent info calls can
-trigger recovery, and none of them takes a session ID, so no existing path
-recovers on a session 404. `GetSession` and `GetAgentSessionInfo` did not go
-through `checkStatus` at all; they now do, so callers can match
-`ErrSessionNotFound`. Their errors read `status code 404: session not found`.
-
-Third-party clients that treat any 404 as "workspace gone" should check
-`message`; the docs say so.
-
-## Tests
-
-- `internal/server`: `TestUnknownSessionRoutes` drives every route above, over
-  a real database, with an unknown ID. It checks 404 and the message for the
-  five routes that changed and the previous answer for the others, and that
-  the five still work for an existing session.
-- `internal/session`: `TestMissingSessionIsErrNotFound` covers the translation
-  for each call, the message, and that `sql.ErrNoRows` is still in the chain.
-- `internal/client`: `TestCheckStatus_SessionNotFoundIsNotWorkspaceLoss`.
-- `internal/workspace`: `TestClientWorkspace_SessionNotFoundIsNotWorkspaceGone`
-  runs the subscription against a server that answers every session call with
-  the 404, and checks that the workspace is not re-registered.
+Run on 2026-12-07 against `origin/main` at 53032942:
 
 ```
-go build ./...
-go vet ./internal/server/... ./internal/session/... ./internal/client/... ./internal/workspace/...
-go test -race -count=1 ./internal/server/... ./internal/backend/... ./internal/session/... \
-  ./internal/client/... ./internal/workspace/... ./internal/cmd/... ./internal/app/... ./internal/agent/
-golangci-lint run --new-from-rev=origin/main ./internal/...   # 0 issues
+go build ./...                                                                ok
+go vet ./internal/server/ ./internal/session/ ./internal/client/             ok
+go test ./internal/session/... ./internal/server/... ./internal/client/... ./internal/backend/... ./internal/workspace/... ./internal/agent/   ok
+golangci-lint run --new-from-rev=origin/main ./...                            0 issues
 ```
+
+New tests, both fail on `origin/main` and pass here:
+
+- `internal/server/session_notfound_test.go`: the five routes above, over a real database, answer `404` / `session not found` for an unknown ID and `200` for an existing one.
+- `internal/session/session_test.go`: `Get`, `Save` and `Delete` return `ErrNotFound`, and `Get` still matches `sql.ErrNoRows`.
+
+## Possible follow-ups
+
+Left out to keep this small, and happy to add any of them:
+
+- A `client.ErrSessionNotFound` that is not an `ErrNotFound`, if client calls that take a session ID start using `checkStatus`, so a missing session isn't mistaken for a lost workspace.
+- `404` for the routes that answer `200` for unknown sessions (`auto-approve`, `notes`, `model`, the list-style reads). That changes behavior for working clients, so it is your call.

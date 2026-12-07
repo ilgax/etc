@@ -1,69 +1,72 @@
 # fix(app): deliver run_complete after the reply's message events
 
-## What I saw
+- [x] I have read [`CONTRIBUTING.md`](https://github.com/charmbracelet/.github/blob/main/CONTRIBUTING.md).
+- [ ] I have created a discussion that was approved by a maintainer (for new features). Not needed: this is a bug fix.
 
-A third-party client (a test harness talking to Crush v0.104.0 over the
-workspace SSE stream) sometimes got the `run_complete` event for a run before
-the final `message` `updated` event for the assistant reply (the one carrying
-the finish part and the final text). `docs/server/02-api.md` reads as if a
-reply's message events come first, and clients that stop at `run_complete`
-end up with a reply that is missing its last update.
+On the event stream, a run's `run_complete` can arrive before the last `message` update of the reply it ends. Clients that stop at `run_complete` are left with a reply that is missing its final text and finish part. This makes `run_complete` go out behind every message event published before it.
 
-## Why
+I found no existing issue for this. #3036 fixed a similar drain race in `RunNonInteractive`, but that is a different path.
 
-The agent writes and flushes the final message (`messages.Update` then
-`FlushAll`, which publishes on the message broker), and only then publishes
-`RunComplete` on the run-completion broker. But each broker reaches the shared
-`app.events` broker, and so the SSE stream, through its own fan-in goroutine
-(`messages` and `run-completions` in `App.setupEvents`). Nothing orders the
-two goroutines, so the run completion can win.
+## Steps to reproduce
 
-Recent main commits (#4355, #4356, the pending-state change, the stalled
-stream writes) touch the message flush and the stream writer, but none of them
-change this fan-in, and the regression test below fails on main at 064780fb.
+The window is small with a real model, so the regression test scripts a run: it streams assistant updates through a real `message.Service`, flushes, then publishes `RunComplete`, all behind the real SSE endpoint.
 
-## Versions
+1. Check out the branch: `git fetch https://github.com/ilgax/crush fix/run-complete-ordering && git checkout FETCH_HEAD`
+2. Put the old wiring back in `NewForTestWithMessages` (`internal/app/testing.go`), replacing the `if msgs != nil { ... } else { ... }` block with:
+   ```go
+   if msgs != nil {
+   	app.subscribe(eventsCtx, "messages", msgs.Subscribe)
+   }
+   app.subscribe(eventsCtx, "run-completions", app.runCompletions.Subscribe)
+   ```
+3. `go test -count=100 -run TestE2E_RunCompleteFollowsFinalMessageUpdate ./internal/server/`
 
-- v0.104.0: fails (20 of 20 runs of the test below, copied into a scratch
-  checkout with only the test helper added).
-- main at 064780fb: fails (every run I tried before the fix).
-- With this change: passes, `-count=200`, with and without `-race`.
+Before (`origin/main` at 53032942 plus that test): it fails 99 to 100 times out of 100:
 
-I did not bisect: the fan-in layout is the same in v0.104.0 and main, so there
-is no fixing commit.
+```
+--- FAIL: TestE2E_RunCompleteFollowsFinalMessageUpdate (0.00s)
+    e2e_runcomplete_order_test.go:168:
+        Error:      	Should be true
+        Messages:   	run_complete arrived before the final message update
+FAIL
+```
 
-## Repro
+After (the branch as pushed): `go test -race -count=300 -run TestE2E_RunCompleteFollowsFinalMessageUpdate ./internal/server/` passes.
 
-1. Open a workspace and an SSE stream (`GET /v1/workspaces/{id}/events`).
-2. `POST /v1/workspaces/{id}/agent` with a `run_id`.
-3. Compare the position of the reply's last `message` event with the
-   `run_complete` for that `run_id`. The order is not guaranteed.
+## Cause
 
-The race window is small with a real model, so a deterministic repro needs the
-scripted run in the test.
+The agent writes and flushes the final message (`messages.Update`, then `FlushAll`, which publishes on the message broker) and only then publishes `RunComplete` on the run-completion broker. Each broker reaches the shared `app.events` broker, and so the SSE stream, through its own fan-in goroutine (`messages` and `run-completions` in `App.setupEvents`). Nothing orders the two goroutines, so the run completion can win.
 
-## The change
+## Fix
 
-- `pubsub`: `Broker.SubscribeWithBarrier` returns a subscription plus a
-  barrier function. The barrier queues a marker behind what is already queued
-  and returns once the pump has handed everything before it to the consumer.
-- `app`: `subscribeMessagesAndRunCompletions` waits on that barrier before a
-  run completion goes out, and then sends it through the message fan-in
-  goroutine itself, behind the message events that goroutine already holds. If
-  the message service has no barrier support it falls back to the old wiring.
-  `NewForTestWithMessages` lets tests use a real message service.
-- Test: `TestE2E_RunCompleteFollowsFinalMessageUpdate` drives a run through a
-  real message service and the SSE pipeline and asserts that the final message
-  event (with the finish part) arrives before `run_complete` and that nothing
-  for the reply trails it.
+- `pubsub`: `Broker.SubscribeWithBarrier` returns a subscription and a barrier function. The barrier queues a marker behind what is already queued and returns once the pump has handed everything before it to the consumer. It gives up when its context ends, the subscription ends, or the queue stays full for the must-deliver timeout, so a stuck consumer cannot hold a run completion back for long.
+- `message.Service` gains `SubscribeWithBarrier` (the one implementation already has it through its broker).
+- `app`: `subscribeMessagesAndRunCompletions` replaces the two separate subscriptions. A run completion first waits on the barrier, then goes out through the message fan-in goroutine itself, behind the message events that goroutine already holds.
 
-## Notes for review
+## What doesn't change
 
-- The barrier waits at most the broker's must-deliver timeout for queue space,
-  and gives up on a stuck subscriber when its context ends, so a stuck
-  consumer cannot hold a run completion back for long.
-- Happy to restructure if you would rather have a single ordered fan-in, or
-  have the guarantee live closer to the message service.
-- `golangci-lint` v2.15 (built with Go 1.26) refuses this repo's Go 1.27
-  target, so lint was not run. `gofumpt` can't parse the generic methods in
-  `app.go`, so that file was formatted by hand.
+- Message events are published and coalesced as before. Run completions are still must-deliver.
+- No change to the wire format, the docs, or the agent.
+- Other events are not ordered against each other.
+
+## Testing
+
+Run on 2026-12-07 against `origin/main` at 53032942:
+
+```
+go build ./...                                                          ok
+go vet ./internal/app/ ./internal/pubsub/ ./internal/message/ ./internal/server/   ok
+go test ./internal/pubsub/... ./internal/message/... ./internal/app/... ./internal/server/... ./internal/client/... ./internal/agent/ ./internal/backend/...   ok
+golangci-lint run --new-from-rev=origin/main ./...                      0 issues
+```
+
+New tests:
+
+- `internal/server/e2e_runcomplete_order_test.go`: the scenario above. It asserts the final message event (with the finish part) arrives before `run_complete`, and that nothing for the reply trails it.
+- `internal/pubsub/broker_test.go`: the barrier waits for earlier events, returns when its context ends, and returns on a shut-down broker.
+
+`gofumpt` can't parse the generic methods in `internal/app/app.go`, which is already the case on `main`, so I formatted my change by hand.
+
+## Open questions
+
+- If you would rather have a single ordered fan-in, or have the guarantee live closer to the message service, I'm happy to restructure.

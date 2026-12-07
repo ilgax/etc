@@ -1,4 +1,4 @@
-From 8dc8d777caa3107a985035565addc78815c7d64c Mon Sep 17 00:00:00 2001
+From b2e3e1fe7b15362e430c78e25495a316c5eb14e0 Mon Sep 17 00:00:00 2001
 From: Ilgax <ilgax@ilgax.dev>
 Date: Fri, 4 Dec 2026 14:14:50 +0000
 Subject: [PATCH] fix(app): deliver run_complete after the reply's message
@@ -6,16 +6,17 @@ Subject: [PATCH] fix(app): deliver run_complete after the reply's message
 
 Messages and run completions reach the event stream through separate fan-in goroutines, so a run's run_complete could overtake the final message update published just before it. Order the run completion behind the message subscription with a pubsub barrier.
 ---
- internal/app/app.go                           |  74 ++++++-
- internal/app/testing.go                       |  13 +-
+ internal/app/app.go                           |  59 +++++-
+ internal/app/testing.go                       |  18 +-
+ internal/message/message.go                   |   2 +
  internal/pubsub/broker.go                     |  74 ++++++-
  internal/pubsub/broker_test.go                |  70 +++++++
  internal/server/e2e_runcomplete_order_test.go | 189 ++++++++++++++++++
- 5 files changed, 412 insertions(+), 8 deletions(-)
+ 6 files changed, 404 insertions(+), 8 deletions(-)
  create mode 100644 internal/server/e2e_runcomplete_order_test.go
 
 diff --git a/internal/app/app.go b/internal/app/app.go
-index f4b81f58..65a92518 100644
+index f4b81f58..600edd79 100644
 --- a/internal/app/app.go
 +++ b/internal/app/app.go
 @@ -691,7 +691,6 @@ func (app *App) setupEvents() {
@@ -35,7 +36,7 @@ index f4b81f58..65a92518 100644
  	app.subscribe(ctx, "mcp", mcp.SubscribeEvents)
  	app.subscribe(ctx, "mcp-channels", app.subscribeScopedChannelEvents)
  	app.subscribe(ctx, "lsp", SubscribeLSPEvents)
-@@ -841,6 +840,77 @@ func (app *App) subscribeMustDeliver[T any](
+@@ -841,6 +840,62 @@ func (app *App) subscribeMustDeliver[T any](
  	})
  }
  
@@ -48,22 +49,7 @@ index f4b81f58..65a92518 100644
 +// over everything published so far, then goes out through the message
 +// fan-in goroutine itself, behind the events that goroutine already holds.
 +func (app *App) subscribeMessagesAndRunCompletions(ctx context.Context) {
-+	type barrierSubscriber interface {
-+		SubscribeWithBarrier(context.Context) (<-chan pubsub.Event[message.Message], func(context.Context))
-+	}
-+	var bs barrierSubscriber
-+	if app.Messages != nil {
-+		bs, _ = app.Messages.(barrierSubscriber)
-+	}
-+	if bs == nil {
-+		if app.Messages != nil {
-+			app.subscribe(ctx, "messages", app.Messages.Subscribe)
-+		}
-+		app.subscribeMustDeliver(ctx, "run-completions", app.runCompletions.Subscribe)
-+		return
-+	}
-+
-+	msgCh, barrier := bs.SubscribeWithBarrier(ctx)
++	msgCh, barrier := app.Messages.SubscribeWithBarrier(ctx)
 +	rcCh := app.runCompletions.Subscribe(ctx)
 +	ordered := make(chan pubsub.Event[notify.RunComplete])
 +
@@ -114,7 +100,7 @@ index f4b81f58..65a92518 100644
  	return app.initCoderAgent(ctx, true)
  }
 diff --git a/internal/app/testing.go b/internal/app/testing.go
-index aa2fb96e..53b8c7fc 100644
+index aa2fb96e..2e4c16c8 100644
 --- a/internal/app/testing.go
 +++ b/internal/app/testing.go
 @@ -5,6 +5,7 @@ import (
@@ -142,16 +128,34 @@ index aa2fb96e..53b8c7fc 100644
  		Permissions:        permission.NewPermissionService("", nil, nil),
  		Questions:          question.NewService(),
  		globalCtx:          ctx,
-@@ -51,8 +61,7 @@ func NewForTest(ctx context.Context) *App {
+@@ -51,8 +61,12 @@ func NewForTest(ctx context.Context) *App {
  		app.Questions.SubscribeNotifications)
  	app.subscribe(eventsCtx, "agent-notifications",
  		app.agentNotifications.Subscribe)
 -	app.subscribe(eventsCtx, "run-completions",
 -		app.runCompletions.Subscribe)
-+	app.subscribeMessagesAndRunCompletions(eventsCtx)
++	if msgs != nil {
++		app.subscribeMessagesAndRunCompletions(eventsCtx)
++	} else {
++		app.subscribe(eventsCtx, "run-completions",
++			app.runCompletions.Subscribe)
++	}
  	app.subscribe(eventsCtx, "tool-progress",
  		app.toolProgress.Subscribe)
  	app.cleanupFuncs = append(app.cleanupFuncs, func(context.Context) error {
+diff --git a/internal/message/message.go b/internal/message/message.go
+index 470cf48f..4df4a3a8 100644
+--- a/internal/message/message.go
++++ b/internal/message/message.go
+@@ -46,6 +46,8 @@ type CreateMessageParams struct {
+ // most recent in-memory state.
+ type Service interface {
+ 	pubsub.Subscriber[Message]
++	// SubscribeWithBarrier is [pubsub.Broker.SubscribeWithBarrier].
++	SubscribeWithBarrier(ctx context.Context) (<-chan pubsub.Event[Message], func(context.Context))
+ 	Create(ctx context.Context, sessionID string, params CreateMessageParams) (Message, error)
+ 	Update(ctx context.Context, message Message) error
+ 	Get(ctx context.Context, id string) (Message, error)
 diff --git a/internal/pubsub/broker.go b/internal/pubsub/broker.go
 index 77ebff7a..0bed2d80 100644
 --- a/internal/pubsub/broker.go
