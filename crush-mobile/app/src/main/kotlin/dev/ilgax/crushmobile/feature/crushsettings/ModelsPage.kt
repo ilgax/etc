@@ -166,7 +166,7 @@ fun ModelPickerDialog(choices: List<ModelChoice>, onDismiss: () -> Unit, onPick:
         text = {
             Column {
                 OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Search") })
-                if (choices.isEmpty()) Text("No models yet. Sign in to Hyper or add a provider first.", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
+                if (choices.isEmpty()) Text("No models", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
                 LazyColumn(Modifier.heightIn(max = 360.dp)) {
                     items(shown, key = { it.provider + "/" + it.id }) { m ->
                         Column(Modifier.fillMaxWidth().clickable { onPick(m) }.padding(vertical = 8.dp)) {

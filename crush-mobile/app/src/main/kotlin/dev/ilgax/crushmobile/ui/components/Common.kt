@@ -41,7 +41,7 @@ import dev.ilgax.crushmobile.ui.theme.crush
 fun EmptyState(
     icon: ImageVector,
     title: String,
-    body: String,
+    body: String? = null,
     modifier: Modifier = Modifier,
     primaryLabel: String? = null,
     onPrimary: (() -> Unit)? = null,
@@ -61,8 +61,10 @@ fun EmptyState(
         }
         Spacer(Modifier.height(16.dp))
         Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(8.dp))
-        Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        if (!body.isNullOrEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        }
         if (primaryLabel != null && onPrimary != null) {
             Spacer(Modifier.height(24.dp))
             GradientButton(primaryLabel, onPrimary)

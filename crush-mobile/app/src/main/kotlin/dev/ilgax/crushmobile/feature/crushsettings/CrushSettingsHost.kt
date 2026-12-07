@@ -15,6 +15,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -116,7 +117,7 @@ private val routeSaver = listSaver<SnapshotStateList<String>, String>(save = { i
 /** Settings > Crush (D39-D41): configuration of the open workspace's Crush, in four areas. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CrushSettingsHost(session: WorkspaceSession, cfgScope: ConfigScope, title: String, caption: String, onBack: () -> Unit, vm: CrushSettingsViewModel = hiltViewModel()) {
+fun CrushSettingsHost(session: WorkspaceSession, cfgScope: ConfigScope, title: String, onBack: () -> Unit, vm: CrushSettingsViewModel = hiltViewModel()) {
     val route = rememberSaveable(saver = routeSaver) { mutableListOf("home").toMutableStateList() }
     val scope = rememberCoroutineScope()
     val expanded by vm.expanded.collectAsStateWithLifecycle()
@@ -135,8 +136,8 @@ fun CrushSettingsHost(session: WorkspaceSession, cfgScope: ConfigScope, title: S
     restarting?.let { r ->
         when (r) {
             is dev.ilgax.crushmobile.feature.shell.AppViewModel.CrushRestart.Running -> AlertDialog(
-                onDismissRequest = {}, title = { Text("Restarting Crush") },
-                text = { Text("Stopping the server, starting it again and reopening your workspaces.") }, confirmButton = {},
+                onDismissRequest = {}, title = { Text("Restarting\u2026") },
+                text = { CircularProgressIndicator() }, confirmButton = {},
             )
             is dev.ilgax.crushmobile.feature.shell.AppViewModel.CrushRestart.Failed -> AlertDialog(
                 onDismissRequest = app::dismissCrushRestart, title = { Text("Restart failed") }, text = { Text(r.message) },
@@ -157,11 +158,6 @@ fun CrushSettingsHost(session: WorkspaceSession, cfgScope: ConfigScope, title: S
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            Text(
-                "$caption Shown values are the merged result and say which file they come from; lists show this scope's own entries.",
-                Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
             error?.let { Banner(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), kind = BannerKind.Error, onDismiss = session.settings::clearError) }
             RestartBar(pending, env, app)
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -190,7 +186,6 @@ private fun RestartBar(pending: Set<Restart>, env: SettingsEnv, app: dev.ilgax.c
     val haptics = rememberHaptics()
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false }, title = { Text("Restart Crush?") },
-        text = { Text("Crush on the server stops and starts again. Running sessions are interrupted. The app reconnects and reopens its workspaces by itself.") },
         confirmButton = { TextButton({ haptics.confirm(); confirm = false; env.controller.consumeRestarts(Restart.Crush); app.restartCrush() }) { Text("Restart Crush", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton({ confirm = false }) { Text("Cancel") } },
     )
@@ -220,23 +215,15 @@ private fun RestartBar(pending: Set<Restart>, env: SettingsEnv, app: dev.ilgax.c
 
 @Composable
 private fun Home(env: SettingsEnv) {
-    Text("Configure the Crush that runs this workspace. Pick where changes are saved above.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     SettingsGroup(null) {
         SettingsArea.entries.forEachIndexed { i, a ->
             if (i > 0) GroupDivider(16.dp)
             SettingsRow(
-                a.title, subtitle = areaSummary(a), onClick = { env.navigate("area/${a.name}") },
+                a.title, onClick = { env.navigate("area/${a.name}") },
                 trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.outline) },
             )
         }
     }
-}
-
-private fun areaSummary(a: SettingsArea) = when (a) {
-    SettingsArea.Models -> "Large and small model, providers, API keys, Hyper sign-in."
-    SettingsArea.Permissions -> "Permission mode, allowed tools and commands."
-    SettingsArea.McpSkills -> "MCP servers and skills."
-    SettingsArea.Options -> "Context, attribution, theme, language servers and everything else."
 }
 
 @Composable
@@ -267,7 +254,7 @@ private fun SearchPage(env: SettingsEnv, reveal: (String) -> Unit) {
         leadingIcon = { Icon(Icons.Filled.Search, null) }, shape = RoundedCornerShape(28.dp),
     )
     val hits = SettingsCatalog.search(q)
-    if (q.isNotBlank() && hits.isEmpty()) Text("Nothing matches.", style = MaterialTheme.typography.bodyMedium)
+    if (q.isNotBlank() && hits.isEmpty()) Text("None", style = MaterialTheme.typography.bodyMedium)
     hits.forEach { (spec, st) ->
         if (spec.entity == null) {
             GroupHeader(spec.title)

@@ -365,7 +365,6 @@ private fun QueueSheet(items: List<String>, onClear: () -> Unit, onDismiss: () -
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(), shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Queued messages", style = MaterialTheme.typography.titleLarge)
-            Text("They run one after another when the current turn ends.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             LazyColumn(Modifier.heightIn(max = 360.dp)) {
                 itemsIndexed(items) { i, p ->
                     Text("${i + 1}. $p", Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -398,7 +397,7 @@ private fun HistorySheet(load: suspend (Boolean) -> List<String>, onPick: (Strin
             when {
                 failed -> Text("Could not load the history.", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.error)
                 list == null -> Text("Loading…", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                list.isEmpty() -> Text("No earlier prompts.", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                list.isEmpty() -> Text("None", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 else -> LazyColumn(Modifier.heightIn(max = 480.dp)) {
                     itemsIndexed(list) { _, p ->
                         Text(

@@ -74,7 +74,6 @@ fun SessionSettingsScreen(ws: WorkspaceSession, sessionId: String, vm: AppViewMo
     val sessions by ws.sessions.collectAsStateWithLifecycle()
     val config by ws.config.collectAsStateWithLifecycle()
     val session = sessions.firstOrNull { it.id == sessionId }
-    val server = vm.selectedProfile.collectAsStateWithLifecycle().value?.name.orEmpty()
     val scope = rememberCoroutineScope()
     val haptics = rememberHaptics()
     var title by remember(session?.title) { mutableStateOf(session?.title.orEmpty()) }
@@ -132,7 +131,7 @@ fun SessionSettingsScreen(ws: WorkspaceSession, sessionId: String, vm: AppViewMo
                 }
             }
 
-            SettingsGroup("Model for this session", footer = "Applies from the next turn; the workspace default is untouched.") {
+            SettingsGroup("Model for this session") {
                 SettingsRow(
                     if (curModel.isBlank()) "The workspace default" else (cur?.name ?: curModel),
                     subtitle = if (curModel.isBlank()) null else (cur?.providerName ?: curProvider), icon = Icons.Filled.Settings,
@@ -156,14 +155,14 @@ fun SessionSettingsScreen(ws: WorkspaceSession, sessionId: String, vm: AppViewMo
                 }
             }
 
-            SettingsGroup("Context", footer = "Compacts the conversation so far into a summary to free context.") {
+            SettingsGroup("Context") {
                 SettingsRow(
                     "Summarize this session", icon = Icons.Filled.Refresh, enabled = session?.isBusy != true,
                     onClick = { haptics.tap(); run("Summarized.") { ws.withApi { a, id -> a.summarizeSession(id, sessionId) } } },
                 )
             }
 
-            SettingsGroup("Note for the next prompt", footer = "Read with the next prompt. It starts no run and is not a chat message.") {
+            SettingsGroup("Note for the next prompt") {
                 OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth().padding(12.dp), minLines = 2, placeholder = { Text("Something Crush should know") })
                 GroupDivider(16.dp)
                 SettingsRow(
@@ -172,7 +171,7 @@ fun SessionSettingsScreen(ws: WorkspaceSession, sessionId: String, vm: AppViewMo
                 )
             }
 
-            SettingsGroup("Permissions", footer = "Crush stops asking before tools run in this session.") {
+            SettingsGroup("Permissions") {
                 SettingsRow("Auto-approve permissions for this session", icon = Icons.Filled.Lock, onClick = { confirmApprove = true })
             }
 
@@ -191,9 +190,9 @@ fun SessionSettingsScreen(ws: WorkspaceSession, sessionId: String, vm: AppViewMo
     }
     if (confirmApprove) AlertDialog(
         onDismissRequest = { confirmApprove = false }, title = { Text("Auto-approve this session?") },
-        text = { Text("Tools in this session run without asking you first. The app has no way to turn it off again for this session.") },
+        text = { Text("Can't be turned off.") },
         confirmButton = { TextButton({ confirmApprove = false; run("Auto-approve is on for this session.") { ws.withApi { a, id -> a.autoApproveSession(id, sessionId) } } }) { Text("Auto-approve") } },
         dismissButton = { TextButton({ confirmApprove = false }) { Text("Cancel") } },
     )
-    if (confirmDelete) ConfirmDeleteSessionDialog(title, server, onConfirm = { haptics.confirm(); confirmDelete = false; vm.deleteSession(sessionId); onBack() }, onDismiss = { confirmDelete = false })
+    if (confirmDelete) ConfirmDeleteSessionDialog(title, onConfirm = { haptics.confirm(); confirmDelete = false; vm.deleteSession(sessionId); onBack() }, onDismiss = { confirmDelete = false })
 }

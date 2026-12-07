@@ -57,10 +57,10 @@ fun McpSkillsPage(env: SettingsEnv) {
 
     GroupHeader("MCP servers running")
     val loaded = states.values.filter { it.loaded() }
-    if (loaded.isEmpty()) Text("No MCP server is running.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (loaded.isEmpty()) Text("None", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     loaded.forEach { McpRow(it, env) }
     GroupHeader("Skills loaded")
-    if (skills.isEmpty()) Text("No skills loaded.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (skills.isEmpty()) Text("None", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     skills.forEach { sk ->
         Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
             Text(sk.name.ifBlank { sk.id }, style = MaterialTheme.typography.titleSmall)
@@ -73,7 +73,7 @@ fun McpSkillsPage(env: SettingsEnv) {
         val configured = (env.controller.value("mcp") as? JsonObject)?.keys.orEmpty()
         val notLoaded = (configured + states.keys).distinct().filter { states[it]?.loaded() != true }
         notLoaded.forEach { name -> McpRow(states[name] ?: MCPClientInfo(name = name, state = "disabled"), env) }
-        if (notLoaded.isEmpty()) Text("Every configured server is loaded.", style = MaterialTheme.typography.bodySmall)
+        if (notLoaded.isEmpty()) Text("None", style = MaterialTheme.typography.bodySmall)
         EntityList(
             env, "mcp", SettingsCatalog.mcpServer, NewEntity("Add MCP server", "command", "Command (stdio) "),
         )
@@ -154,7 +154,7 @@ fun McpServerPage(name: String, env: SettingsEnv, back: () -> Unit) {
     authUrl?.let { u ->
         AlertDialog(
             onDismissRequest = { authUrl = null }, title = { Text("Sign in to $name") },
-            text = { Text("Open the page in a browser and approve. This closes when the server reports success.\n\n$u", style = MaterialTheme.typography.bodySmall) },
+            text = { Text(u, style = MaterialTheme.typography.bodySmall) },
             confirmButton = { TextButton({ runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }) { Text("Open browser") } },
             dismissButton = { TextButton({ authUrl = null }) { Text("Close") } },
         )

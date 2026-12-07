@@ -71,7 +71,7 @@ fun EntityList(
             }
         }
     }
-    if (names.isEmpty()) Text("None configured.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (names.isEmpty()) Text("None", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     OutlinedButton({ adding = true }) { Icon(Icons.Filled.Add, null); Text(add.title, Modifier.padding(start = 6.dp)) }
     if (adding) AddEntityDialog(add, onDismiss = { adding = false }) { name, first ->
         val body: JsonElement = add.build?.invoke(first.trim()) ?: JsonObject(buildMap {
@@ -106,7 +106,7 @@ fun RemoveEntityButton(env: SettingsEnv, mapPath: String, name: String, what: St
     OutlinedButton({ ask = true }, Modifier.fillMaxWidth()) { Text("Remove $what") }
     if (ask) AlertDialog(
         onDismissRequest = { ask = false }, title = { Text("Remove $name?") },
-        text = { Text("Deletes it from the ${env.controller.scope.value.label} config. An entry in the other scope stays.") },
+        text = { Text("Can't be undone.") },
         confirmButton = { TextButton({ ask = false; env.scope.launch { if (env.controller.removeRaw(ConfigPath.of(mapPath, name), Restart.Agent)) onGone() } }) { Text("Remove") } },
         dismissButton = { TextButton({ ask = false }) { Text("Cancel") } },
     )

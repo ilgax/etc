@@ -50,11 +50,7 @@ private fun HostKeyDialog(p: Prompt.HostKey) {
         title = { Text("Trust this server?") },
         text = {
             Column {
-                Text(
-                    "First connection to ${p.host}:${p.port} (${p.profileName}). Compare the fingerprint with the one " +
-                        "your server shows (ssh-keygen -lf /etc/ssh/ssh_host_*_key.pub) before you trust it.",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+                Text("${p.host}:${p.port}", style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(12.dp))
                 Text(p.keyType.uppercase(), Modifier.padding(bottom = 4.dp), style = MonoLabel, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 CodeBox(p.fingerprint)
@@ -77,7 +73,7 @@ private fun PasswordDialog(p: Prompt.Password) {
         text = {
             Column {
                 Text(
-                    (if (p.retry) "That password was not accepted. " else "") + "Password for ${p.user}@${p.host} (${p.profileName}).",
+                    (if (p.retry) "That password was not accepted. " else "") + "${p.user}@${p.host}",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Spacer(Modifier.height(12.dp))

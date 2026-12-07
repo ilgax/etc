@@ -130,11 +130,6 @@ fun TermuxSetupScreen(onBack: () -> Unit, onReady: (ConnectionProfile) -> Unit, 
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                "Crush runs inside Termux on this device. The app installs OpenSSH and Crush ${TermuxScripts.CRUSH_VERSION} there, " +
-                    "starts them, and connects over a private SSH link on 127.0.0.1.",
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
             SettingsGroup("Before you start") {
                 Check(status.installed, "Termux is installed" + (status.versionName?.let { " ($it)" } ?: ""), "Install Termux from F-Droid or GitHub first.")
                 GroupDivider(16.dp)
@@ -154,8 +149,6 @@ fun TermuxSetupScreen(onBack: () -> Unit, onReady: (ConnectionProfile) -> Unit, 
                     StepRow(step, onboarding.steps.getValue(step), if (step == OnboardingStep.Crush) onboarding.crushDownload else null)
                 }
             }
-            if (onboarding.failed) Banner("Setup stopped. Fix the problem above and run it again; finished steps are skipped quickly.", kind = BannerKind.Error)
-            if (onboarding.done) Banner("Crush is running in Termux and connected.", kind = BannerKind.Info)
             GradientButton(
                 if (onboarding.failed) "Try again" else if (onboarding.done) "Run again" else "Install and connect",
                 { haptics.confirm(); vm.start(onReady) }, Modifier.fillMaxWidth(),

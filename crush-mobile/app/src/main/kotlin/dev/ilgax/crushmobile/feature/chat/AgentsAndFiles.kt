@@ -102,7 +102,7 @@ internal fun SubAgentPage(childId: String, state: ChatState, onBack: () -> Unit,
                 Text("Sub-agent", style = MaterialTheme.typography.titleMedium)
             }
             if (items.isEmpty()) {
-                Text("Nothing here yet.", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("None", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else content(items)
         }
     }
@@ -116,7 +116,7 @@ internal fun ChangedFilesSheet(files: List<ChangedFile>, root: String?, onDismis
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp)) {
             Text("${files.size} ${if (files.size == 1) "file" else "files"} changed", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = MaterialTheme.typography.titleLarge)
-            if (files.isEmpty()) Text("No file has changed in this session.", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (files.isEmpty()) Text("None", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             LazyColumn(Modifier.heightIn(max = 520.dp)) {
                 items(files, key = { it.path }) { f ->
                     Row(

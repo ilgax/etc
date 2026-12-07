@@ -66,7 +66,7 @@ sealed interface CrushSettingsUi {
     data class Loading(override val title: String) : CrushSettingsUi
     data class Failed(override val title: String, val message: String) : CrushSettingsUi
     data class Ready(
-        override val title: String, val caption: String, val scope: dev.ilgax.crushmobile.domain.settings.ConfigScope,
+        override val title: String, val scope: dev.ilgax.crushmobile.domain.settings.ConfigScope,
         val connection: ServerConnection, val session: WorkspaceSession,
     ) : CrushSettingsUi
 }
@@ -408,8 +408,7 @@ class AppViewModel @Inject constructor(
                     connections.workspace(conn, info.absolute)
                 }
                 _crushSettings.value = CrushSettingsUi.Ready(
-                    title, "Saved in Crush's global config on ${profile.name}; applies to every project there.",
-                    dev.ilgax.crushmobile.domain.settings.ConfigScope.Global, conn, ws,
+                    title, dev.ilgax.crushmobile.domain.settings.ConfigScope.Global, conn, ws,
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -430,8 +429,7 @@ class AppViewModel @Inject constructor(
             try {
                 val ws = connections.workspace(conn, path)
                 _crushSettings.value = CrushSettingsUi.Ready(
-                    title, "Saved in .crush/crush.json of $path; applies only to this folder. Values from the global config are marked Global.",
-                    dev.ilgax.crushmobile.domain.settings.ConfigScope.Project, conn, ws,
+                    title, dev.ilgax.crushmobile.domain.settings.ConfigScope.Project, conn, ws,
                 )
             } catch (e: CancellationException) {
                 throw e

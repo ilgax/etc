@@ -210,10 +210,7 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) 
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            SettingsGroup(
-                "App SSH key",
-                footer = "Add this public key to ~/.ssh/authorized_keys on servers that should accept the app. It is an ECDSA P-256 key held in the Android Keystore and cannot be exported.",
-            ) {
+            SettingsGroup("App SSH key") {
                 SettingsRow(
                     "Public key", subtitle = s.fingerprint.ifEmpty { null }, icon = Icons.Filled.Lock, monoSubtitle = true,
                     onClick = { haptics.tap(); clipboard.setText(AnnotatedString(s.publicKey)) }, enabled = s.publicKey.isNotEmpty(),
@@ -224,7 +221,7 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) 
             }
             if (s.publicKey.isNotEmpty()) CodeBox(s.publicKey)
 
-            SettingsGroup("Known hosts", footer = if (s.hosts.isEmpty()) "No servers trusted yet." else null) {
+            if (s.hosts.isNotEmpty()) SettingsGroup("Known hosts") {
                 s.hosts.forEachIndexed { i, h ->
                     if (i > 0) GroupDivider()
                     SettingsRow(
@@ -234,7 +231,7 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) 
                 }
             }
 
-            SettingsGroup("Remembered passwords", footer = if (s.passwords.isEmpty()) "None. Passwords are only kept when you tick Remember." else null) {
+            if (s.passwords.isNotEmpty()) SettingsGroup("Remembered passwords") {
                 s.passwords.forEachIndexed { i, p ->
                     if (i > 0) GroupDivider()
                     SettingsRow(
@@ -244,10 +241,7 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) 
                 }
             }
 
-            SettingsGroup(
-                "Default folders",
-                footer = "Pre-filled when you open a folder. A missing folder is created without asking in Termux; on SSH servers you are asked first.",
-            ) {
+            SettingsGroup("Default folders") {
                 val fd by vm.folderDefaults.collectAsStateWithLifecycle()
                 fd?.let { d ->
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -257,8 +251,8 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) 
                 }
             }
 
-            SettingsGroup("Appearance", footer = "The app follows the theme of the Crush workspace you have open (D26).") {
-                SettingsRow("Theme", subtitle = "From the open workspace", icon = Icons.Filled.Settings)
+            SettingsGroup("Appearance") {
+                SettingsRow("Theme", icon = Icons.Filled.Settings)
                 GroupDivider()
                 val amoled by vm.amoled.collectAsStateWithLifecycle()
                 SwitchRow(
@@ -266,10 +260,7 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) 
                 )
             }
 
-            SettingsGroup(
-                "Crush version",
-                footer = "Crush's own settings are under the connection's menu (Crush settings) and a folder's menu (Project settings) in the drawer.",
-            ) {
+            SettingsGroup("Crush version") {
                 SettingsRow(
                     "Pinned server version", icon = Icons.Filled.Info,
                     trailing = { StatusChip(ServerConnection.PINNED_CRUSH_VERSION, MaterialTheme.colorScheme.primary) },
@@ -283,7 +274,6 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) 
         AlertDialog(
             onDismissRequest = { confirmRegen = false },
             title = { Text("Generate a new key?") },
-            text = { Text("The current key stops working. Every server (and the local Termux sshd) must be given the new public key.") },
             confirmButton = { TextButton({ vm.regenerate(); confirmRegen = false }) { Text("Generate") } },
             dismissButton = { TextButton({ confirmRegen = false }) { Text("Cancel") } },
         )
@@ -295,7 +285,7 @@ private fun FolderField(label: String, initial: String, default: String, onChang
     var text by remember { mutableStateOf(initial) }
     androidx.compose.material3.OutlinedTextField(
         text, { text = it; onChange(it) }, Modifier.fillMaxWidth(), singleLine = true,
-        label = { Text(label) }, supportingText = { Text("Empty uses $default") },
+        label = { Text(label) }, placeholder = { Text(default, style = CodeStyle) },
         textStyle = CodeStyle,
     )
 }
@@ -307,13 +297,9 @@ private fun ShizukuSection(z: ShizukuUiState, onToggle: (Boolean) -> Unit, onChe
     val ctx = LocalContext.current
     val launch = remember { ctx.packageManager.getLaunchIntentForPackage(SHIZUKU_PACKAGE) }
     val haptics = rememberHaptics()
-    SettingsGroup(
-        "Shizuku",
-        footer = "Lets Crush in Termux look at and control this device through Shizuku's `rish`. Set up rish with the guide in Shizuku (Use Shizuku in terminal apps). Crush asks before each command. Folders opened after this pick it up; open ones need Restart Crush.",
-    ) {
+    SettingsGroup("Shizuku") {
         SwitchRow(
             "Skill for Crush in Termux", checked = z.skillInstalled, onCheckedChange = onToggle,
-            subtitle = if (!z.termuxReady) "Set up Termux first." else null,
             icon = Icons.Filled.Build, enabled = z.termuxReady && !z.busy,
         )
         GroupDivider()

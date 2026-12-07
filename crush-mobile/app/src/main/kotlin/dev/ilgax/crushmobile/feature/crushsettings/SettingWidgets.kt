@@ -133,7 +133,7 @@ private fun ReadOnlyValue(label: String, v: JsonElement?, help: String) {
         if (v == null) "Not set" else "Set (hidden)",
         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    Caption("$help Written by sign-in; not edited by hand.")
+    Caption(help)
 }
 
 @Composable

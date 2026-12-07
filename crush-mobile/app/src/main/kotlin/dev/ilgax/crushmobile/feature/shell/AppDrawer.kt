@@ -87,7 +87,6 @@ fun AppDrawer(vm: AppViewModel, closeDrawer: () -> Unit) {
     var failures by remember { mutableStateOf<List<String>>(emptyList()) }
     LaunchedEffect(workspace?.path) { picked = emptySet() }
     androidx.activity.compose.BackHandler(enabled = picked.isNotEmpty()) { picked = emptySet() }
-    val selectedName = vm.selectedProfile.collectAsStateWithLifecycle().value?.name.orEmpty()
     val haptics = rememberHaptics()
 
     ModalDrawerSheet(drawerContainerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
@@ -107,7 +106,7 @@ fun AppDrawer(vm: AppViewModel, closeDrawer: () -> Unit) {
                 if (profiles.isEmpty()) {
                     item {
                         Text(
-                            "No connections yet.", Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                            "No connections", Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -154,8 +153,8 @@ fun AppDrawer(vm: AppViewModel, closeDrawer: () -> Unit) {
         OpenFolderDialog(initial = vm.defaultFolder.value, onDismiss = { openFolderDialog = false }, onOpen = { vm.openWorkspace(it); openFolderDialog = false; closeDrawer() })
     }
     if (confirmMany) AlertDialog(
-        onDismissRequest = { confirmMany = false }, title = { Text("Are you sure?") },
-        text = { Text("Delete ${picked.size} sessions? Their messages are removed from Crush on $selectedName. This can't be undone.") },
+        onDismissRequest = { confirmMany = false }, title = { Text("Delete ${picked.size} sessions?") },
+        text = { Text("Can't be undone.") },
         confirmButton = {
             TextButton({
                 haptics.confirm()
@@ -175,7 +174,6 @@ fun AppDrawer(vm: AppViewModel, closeDrawer: () -> Unit) {
         AlertDialog(
             onDismissRequest = { connectOffer = null },
             title = { Text("Connect to ${p.name}?") },
-            text = { Text("Crush settings need a connected server. Connect now and open them?") },
             confirmButton = { TextButton({ connectOffer = null; vm.openCrushSettings(p.id); closeDrawer() }) { Text("Connect") } },
             dismissButton = { TextButton({ connectOffer = null }) { Text("Cancel") } },
         )
@@ -183,8 +181,8 @@ fun AppDrawer(vm: AppViewModel, closeDrawer: () -> Unit) {
     deleting?.let { p ->
         AlertDialog(
             onDismissRequest = { deleting = null },
-            title = { Text("Delete ${p.name}?") },
-            text = { Text("The saved connection, its imported key and remembered password are removed from this device. The server and its sessions are not touched.") },
+            title = { Text("Delete connection ${p.name}?") },
+            text = { Text("Can't be undone.") },
             confirmButton = { TextButton({ haptics.confirm(); vm.deleteProfile(p); deleting = null }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton({ deleting = null }) { Text("Cancel") } },
         )
@@ -297,7 +295,6 @@ private fun SessionList(open: WorkspaceUi.Open, selectedId: String?, vm: AppView
     val sessions by open.session.sessions.collectAsStateWithLifecycle()
     SettingsGroup("Sessions", Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
         var confirm by remember { mutableStateOf<Session?>(null) }
-        val server = vm.selectedProfile.collectAsStateWithLifecycle().value?.name.orEmpty()
         // Filter by title, fuzzy like Crush's session picker (D54).
         var query by rememberSaveable { mutableStateOf("") }
         if (sessions.isNotEmpty()) androidx.compose.material3.OutlinedTextField(
@@ -309,17 +306,17 @@ private fun SessionList(open: WorkspaceUi.Open, selectedId: String?, vm: AppView
         )
         val shown = remember(sessions, query) { dev.ilgax.crushmobile.domain.chat.Fuzzy.filter(sessions, query) { it.title.ifBlank { "New session" } } }
         if (sessions.isNotEmpty() && shown.isEmpty()) {
-            Text("No sessions match", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("No matches", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         shown.forEachIndexed { i, s -> if (i > 0) GroupDivider(16.dp); SessionRow(
             s, s.id == selectedId, picked = if (picked.isEmpty()) null else s.id in picked,
             onClick = { if (picked.isEmpty()) { vm.selectSession(s.id); closeDrawer() } else setPicked(if (s.id in picked) picked - s.id else picked + s.id) },
             onLongClick = { setPicked(if (s.id in picked) picked - s.id else picked + s.id) }, onSettings = { vm.openSessionSettings(s.id); closeDrawer() }, onDelete = { confirm = s }) }
         confirm?.let { s ->
-            ConfirmDeleteSessionDialog(s.title, server, onConfirm = { vm.deleteSession(s.id); confirm = null }, onDismiss = { confirm = null })
+            ConfirmDeleteSessionDialog(s.title, onConfirm = { vm.deleteSession(s.id); confirm = null }, onDismiss = { confirm = null })
         }
         if (sessions.isEmpty()) {
-            Text("No sessions yet", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("No sessions", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (sessions.isNotEmpty()) GroupDivider(16.dp)
         TextButton({ vm.newSession(); closeDrawer() }, Modifier.padding(horizontal = 4.dp)) {
@@ -368,9 +365,7 @@ private fun OpenFolderDialog(initial: String, onDismiss: () -> Unit, onOpen: (St
         title = { Text("Open folder") },
         text = {
             Column {
-                Text("Absolute path on the server (or in Termux), e.g. /home/me/project. ~ is the home folder.", style = MaterialTheme.typography.bodyMedium)
-                Spacer(Modifier.height(12.dp))
-                OutlinedTextField(path, { path = it }, singleLine = true, label = { Text("Path") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(path, { path = it }, singleLine = true, label = { Text("Path") }, placeholder = { Text("/path") }, modifier = Modifier.fillMaxWidth())
             }
         },
         confirmButton = { TextButton({ onOpen(path) }, enabled = path.isNotBlank()) { Text("Open") } },
@@ -380,11 +375,11 @@ private fun OpenFolderDialog(initial: String, onDismiss: () -> Unit, onOpen: (St
 
 /** The "Are you sure?" before a session is deleted (D47), shared by the drawer menu and the session settings. */
 @Composable
-fun ConfirmDeleteSessionDialog(title: String, server: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+fun ConfirmDeleteSessionDialog(title: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     val haptics = rememberHaptics()
     AlertDialog(
-        onDismissRequest = onDismiss, title = { Text("Are you sure?") },
-        text = { Text("Delete session \"${title.ifBlank { "New session" }}\"? Its messages are removed from Crush on $server. This can't be undone.") },
+        onDismissRequest = onDismiss, title = { Text("Delete \"${title.ifBlank { "New session" }}\"?") },
+        text = { Text("Can't be undone.") },
         confirmButton = { TextButton({ haptics.confirm(); onConfirm() }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
     )

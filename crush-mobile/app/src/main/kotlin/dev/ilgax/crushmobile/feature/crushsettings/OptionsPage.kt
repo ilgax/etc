@@ -59,11 +59,11 @@ private fun LspSection(env: SettingsEnv) {
     )
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton({ starting = true }) { Text("Start for file") }
-        OutlinedButton({ env.scope.launch { runCatching { env.session.withApi { a, id -> a.stopLsps(id) } }.onFailure { note = it.message }.onSuccess { note = "All language servers stopped; they start again when a matching file is used." }; load() } }) { Text("Stop all") }
+        OutlinedButton({ env.scope.launch { runCatching { env.session.withApi { a, id -> a.stopLsps(id) } }.onFailure { note = it.message }.onSuccess { note = null }; load() } }) { Text("Stop all") }
         OutlinedButton({ load() }) { Text("Refresh") }
     }
     note?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-    if (states.isEmpty()) Text("No language server is running.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (states.isEmpty()) Text("None", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     states.values.filter { it.error != null }.forEach { Text("${it.name}: ${it.error}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
     if (starting) {
         var path by remember { mutableStateOf("") }
@@ -71,7 +71,6 @@ private fun LspSection(env: SettingsEnv) {
             onDismissRequest = { starting = false }, title = { Text("Start language server") },
             text = {
                 androidx.compose.foundation.layout.Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Crush picks the server by the file's type. Enter a file in the workspace.", style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(path, { path = it }, singleLine = true, label = { Text("File path") })
                 }
             },

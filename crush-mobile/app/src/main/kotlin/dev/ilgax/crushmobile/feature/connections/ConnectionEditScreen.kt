@@ -200,10 +200,7 @@ fun ConnectionEditScreen(
                         FilterChip(vm.auth == AuthKind.Password, { vm.auth = AuthKind.Password }, { Text("Password") })
                     }
                     when (vm.auth) {
-                        AuthKind.AppKey -> {
-                            Text("The app's own key never leaves this device. Add its public key to ~/.ssh/authorized_keys on the server.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            PublicKeyCard(vm.publicKey)
-                        }
+                        AuthKind.AppKey -> PublicKeyCard(vm.publicKey)
                         AuthKind.ImportedKey -> {
                             OutlinedButton({ picker.launch(arrayOf("*/*")) }, shape = MaterialTheme.shapes.medium) { Text(if (vm.keyName != null) "Choose another key file" else "Choose private key file") }
                             OutlinedTextField(
@@ -211,12 +208,8 @@ fun ConnectionEditScreen(
                                 singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                             )
                             vm.keyInfo?.let { Text("${vm.keyName ?: "Key"}: ${it.algorithm}, ${it.fingerprint}", style = CodeStyle.copy(fontSize = 12.sp), color = MaterialTheme.crush.success) }
-                            Text("The key is stored encrypted with the Android Keystore.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        AuthKind.Password -> Text(
-                            "You will be asked for the password when connecting, and can choose to remember it (stored encrypted).",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        AuthKind.Password -> Unit
                     }
                 }
             }

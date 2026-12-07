@@ -39,10 +39,6 @@ fun WorkspaceChooser(vm: AppViewModel) {
     var path by remember(profile?.id, default) { mutableStateOf(default) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Open a folder", style = MaterialTheme.typography.titleLarge)
-        Text(
-            "Crush works on a folder of the machine you connected to. Press Open, or enter an absolute path (~ is the home folder).",
-            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         OutlinedTextField(
             path, { path = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Folder path") }, shape = MaterialTheme.shapes.medium,
             placeholder = { Text("~/projects or /home/me/project") },
