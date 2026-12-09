@@ -1,4 +1,4 @@
-From 4c5132acef94b64511c8c555051032abf55785a1 Mon Sep 17 00:00:00 2001
+From 994d1bc3dcf4b6e6cbf82087a5646be6b39a35b0 Mon Sep 17 00:00:00 2001
 From: Ilgax <ilgax@ilgax.dev>
 Date: Mon, 7 Dec 2026 13:43:46 +0000
 Subject: [PATCH] fix(server): return 404 for unknown sessions
@@ -31,7 +31,7 @@ index a0e0f9ac..ecc5927e 100644
  ### Leaving
  
 diff --git a/docs/server/api/index.md b/docs/server/api/index.md
-index bd708eaf..8222b286 100644
+index bd708eaf..515748e3 100644
 --- a/docs/server/api/index.md
 +++ b/docs/server/api/index.md
 @@ -71,11 +71,11 @@ These are the status codes you'll see:
@@ -39,7 +39,7 @@ index bd708eaf..8222b286 100644
  | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
  | `400`  | Something is wrong with the request: bad JSON, a missing or malformed `client_id`, or an agent that isn't set up yet.                                                      |
 -| `404`  | No such workspace. If it's one you opened, it has closed since then, or the server was replaced. Open it again instead of retrying. An unknown LSP name also gets a `404`. |
-+| `404`  | No such workspace or session; `message` says which. If it's a workspace you opened, it has closed since then, or the server was replaced. Open it again instead of retrying. An unknown LSP name also gets a `404`. |
++| `404`  | No such workspace or session; `message` says which. A workspace you opened has closed or the server was replaced: open it again. An unknown LSP name also gets a `404`.    |
  | `409`  | The request clashes with the current state: the agent is busy, the workspace is closing, you haven't opened your event stream yet, or your client ID was retired.          |
  | `413`  | The body is too big. Only the theme endpoint has a limit, which is 64 KiB.                                                                                                 |
  | `503`  | The server is shutting down. Start a new one and try again.                                                                                                                |
