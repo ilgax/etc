@@ -21,7 +21,7 @@ The window is small with a real model, so the regression test scripts a run: it 
    ```
 3. `go test -count=100 -run TestE2E_RunCompleteFollowsFinalMessageUpdate ./internal/server/`
 
-Before (`origin/main` at 370a12fc plus that test): it fails 99 to 100 times out of 100:
+Before (`origin/main` at 2c6613af plus that test): it fails 94 to 100 times out of 100:
 
 ```
 --- FAIL: TestE2E_RunCompleteFollowsFinalMessageUpdate (0.00s)
@@ -51,12 +51,12 @@ The agent writes and flushes the final message (`messages.Update`, then `FlushAl
 
 ## Testing
 
-Run on 2026-12-07 against `origin/main` at 370a12fc:
+Run on 2026-12-09 against `origin/main` at 2c6613af:
 
 ```
 go build ./...                                                          ok
 go vet ./internal/app/ ./internal/pubsub/ ./internal/message/ ./internal/server/   ok
-go test ./internal/pubsub/... ./internal/message/... ./internal/app/... ./internal/server/... ./internal/client/... ./internal/agent/ ./internal/backend/...   ok
+go test -race ./internal/pubsub/... ./internal/message/... ./internal/app/... ./internal/server/... ./internal/client/... ./internal/agent/ ./internal/backend/...   ok
 golangci-lint run --new-from-rev=origin/main ./...                      0 issues
 ```
 

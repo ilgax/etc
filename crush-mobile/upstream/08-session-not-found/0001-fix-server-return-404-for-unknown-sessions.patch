@@ -1,38 +1,25 @@
-From e386d1d88134d2e2380a2130ecd8913e6816c50f Mon Sep 17 00:00:00 2001
+From 4c5132acef94b64511c8c555051032abf55785a1 Mon Sep 17 00:00:00 2001
 From: Ilgax <ilgax@ilgax.dev>
 Date: Mon, 7 Dec 2026 13:43:46 +0000
 Subject: [PATCH] fix(server): return 404 for unknown sessions
 
 ---
- docs/server/02-api.md                    |  10 +-
+ docs/server/api/02-workspaces.md         |   6 +-
+ docs/server/api/index.md                 |   4 +-
  internal/server/proto.go                 |   6 +-
  internal/server/session_notfound_test.go | 128 +++++++++++++++++++++++
  internal/session/session.go              |  21 +++-
  internal/session/session_test.go         |  25 +++++
- 5 files changed, 181 insertions(+), 9 deletions(-)
+ 6 files changed, 181 insertions(+), 9 deletions(-)
  create mode 100644 internal/server/session_notfound_test.go
 
-diff --git a/docs/server/02-api.md b/docs/server/02-api.md
-index 652c72a4..18341887 100644
---- a/docs/server/02-api.md
-+++ b/docs/server/02-api.md
-@@ -71,11 +71,11 @@ These are the status codes you'll see:
- | Status | Meaning                                                                                                                                                                                                           |
- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
- | `400`  | Something is wrong with the request: bad JSON, a missing or malformed `client_id`, or an agent that isn't set up yet.                                                                                             |
--| `404`  | No such workspace. If it's one you opened, it has closed since then, or the server was replaced. Open it again instead of retrying. An unknown LSP name also gets a `404`.                                        |
-+| `404`  | No such workspace or session; `message` says which. If it's a workspace you opened, it has closed since then, or the server was replaced. Open it again instead of retrying. An unknown LSP name also gets a `404`. |
- | `409`  | The request clashes with the current state: the agent is busy, the workspace is closing, you haven't opened your event stream yet, your client ID was retired, or the workspace is open with different `prompts`. |
- | `413`  | The body is too big. Only the theme endpoint has a limit, which is 64 KiB.                                                                                                                                        |
- | `503`  | The server is shutting down. Start a new one and try again.                                                                                                                                                       |
--| `500`  | Anything else. Some bad requests end up here too, like a prompt with no text or a session ID that doesn't exist.                                                                                                  |
-+| `500`  | Anything else. Some bad requests end up here too, like a prompt with no text.                                                                                                                                                    |
- 
- ## Client IDs
- 
-@@ -158,9 +158,9 @@ going. There, a workspace closes only when the last client holding it calls
- `DELETE /v1/workspaces/{id}`, or when the server stops. See
- [Running the server yourself](/server/index#running-the-server-yourself).
+diff --git a/docs/server/api/02-workspaces.md b/docs/server/api/02-workspaces.md
+index a0e0f9ac..ecc5927e 100644
+--- a/docs/server/api/02-workspaces.md
++++ b/docs/server/api/02-workspaces.md
+@@ -63,9 +63,9 @@ Besides carrying events, the stream tells the server you're still around:
+ - Once nobody is left, the workspace closes, and that cancels whatever the agent
+   is doing in it.
  
 -If a call returns `404` for your workspace, it's gone. Maybe the server
 -restarted. Send the same `POST /v1/workspaces` again and switch to the ID you
@@ -42,6 +29,24 @@ index 652c72a4..18341887 100644
 +switch to the ID you get back. That's what the Crush TUI does.
  
  ### Leaving
+ 
+diff --git a/docs/server/api/index.md b/docs/server/api/index.md
+index bd708eaf..8222b286 100644
+--- a/docs/server/api/index.md
++++ b/docs/server/api/index.md
+@@ -71,11 +71,11 @@ These are the status codes you'll see:
+ | Status | Meaning                                                                                                                                                                    |
+ | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+ | `400`  | Something is wrong with the request: bad JSON, a missing or malformed `client_id`, or an agent that isn't set up yet.                                                      |
+-| `404`  | No such workspace. If it's one you opened, it has closed since then, or the server was replaced. Open it again instead of retrying. An unknown LSP name also gets a `404`. |
++| `404`  | No such workspace or session; `message` says which. If it's a workspace you opened, it has closed since then, or the server was replaced. Open it again instead of retrying. An unknown LSP name also gets a `404`. |
+ | `409`  | The request clashes with the current state: the agent is busy, the workspace is closing, you haven't opened your event stream yet, or your client ID was retired.          |
+ | `413`  | The body is too big. Only the theme endpoint has a limit, which is 64 KiB.                                                                                                 |
+ | `503`  | The server is shutting down. Start a new one and try again.                                                                                                                |
+-| `500`  | Anything else. Some bad requests end up here too, like a prompt with no text or a session ID that doesn't exist.                                                           |
++| `500`  | Anything else. Some bad requests end up here too, like a prompt with no text.                                                                                              |
+ 
+ ## Client IDs
  
 diff --git a/internal/server/proto.go b/internal/server/proto.go
 index e8884c76..2762baa2 100644

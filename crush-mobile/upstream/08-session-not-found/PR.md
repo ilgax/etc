@@ -20,7 +20,7 @@ curl -s -w ' [%{http_code}]\n' $B/agent/sessions/no-such-session
 curl -s -w ' [%{http_code}]\n' -X PUT $B/sessions/no-such-session -d '{"id":"no-such-session","title":"x"}'
 ```
 
-Before (`origin/main` at 370a12fc), each line prints:
+Before (`origin/main` at 2c6613af), each line prints:
 
 ```
 {"message":"sql: no rows in result set"}
@@ -44,7 +44,7 @@ After (this branch), each line prints:
 
 - `session.ErrNotFound`. `Get`, `Save` and `Delete` return it for a missing row. The error still wraps `sql.ErrNoRows`, so the existing `errors.Is(err, sql.ErrNoRows)` checks in the agent keep working.
 - `handleError` maps it to `404` with the fixed message `session not found`, however deep it was wrapped on the way up.
-- `docs/server/02-api.md`: the `404` row now says "workspace or session; `message` says which", the `500` row no longer lists a missing session, and the workspace-recovery paragraph names the `workspace not found` message.
+- Docs: in `docs/server/api/index.md` the `404` row now says "workspace or session; `message` says which" and the `500` row no longer lists a missing session; in `docs/server/api/02-workspaces.md` the workspace-recovery paragraph names the `workspace not found` message.
 
 ## What doesn't change
 
@@ -53,12 +53,12 @@ After (this branch), each line prints:
 
 ## Testing
 
-Run on 2026-12-07 against `origin/main` at 370a12fc:
+Run on 2026-12-09 against `origin/main` at 2c6613af:
 
 ```
 go build ./...                                                                ok
 go vet ./internal/server/ ./internal/session/ ./internal/client/             ok
-go test ./internal/session/... ./internal/server/... ./internal/client/... ./internal/backend/... ./internal/workspace/... ./internal/agent/   ok
+go test -race ./internal/session/... ./internal/server/... ./internal/client/... ./internal/backend/... ./internal/workspace/... ./internal/agent/   ok
 golangci-lint run --new-from-rev=origin/main ./...                            0 issues
 ```
 

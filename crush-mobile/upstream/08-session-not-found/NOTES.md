@@ -3,7 +3,7 @@
 ## Where things are
 
 - Fork branch: `ilgax/crush` branch `fix/session-not-found`, head `e386d1d8` (one commit).
-- Based on `origin/main` (charmbracelet/crush) at `370a12fc` ("feat: add per-provider session_affinity_header for gateway routing (#4553)"), fetched 2026-12-07.
+- Based on `origin/main` (charmbracelet/crush) at `2c6613af` ("fix(agent): use session model for Assisted-by trailer and crush_info (#4586)"), fetched 2026-12-09.
 - Local clone: `scratchpad/crush-up`, worktree `scratchpad/wt/8-session-not-found`, local branch `proposal/8-session-not-found`.
 - Patch: `0001`, generated with `git format-patch origin/main`.
 

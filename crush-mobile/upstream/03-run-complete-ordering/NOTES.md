@@ -3,7 +3,7 @@
 ## Where things are
 
 - Fork branch: `ilgax/crush` branch `fix/run-complete-ordering`, head `0beba906` (one commit).
-- Based on `origin/main` (charmbracelet/crush) at `370a12fc` ("feat: add per-provider session_affinity_header for gateway routing (#4553)"), fetched 2026-12-07.
+- Based on `origin/main` (charmbracelet/crush) at `2c6613af` ("fix(agent): use session model for Assisted-by trailer and crush_info (#4586)"), fetched 2026-12-09.
 - Local clone: `scratchpad/crush-up`, worktree `scratchpad/wt/3-run-complete-ordering`, local branch `proposal/3-run-complete-ordering`.
 - Patch: `0001`, generated with `git format-patch origin/main`.
 
@@ -27,4 +27,4 @@ None for this bug (searched issues and PRs for run_complete, RunComplete, run-co
 
 ## Reproduction
 
-Only the scripted test reproduces it (99 to 100 failures in 100 runs without the fix). I did not reproduce it against a real model, where the window is small.
+Only the scripted test reproduces it (94 to 100 failures in 100 runs without the fix). I did not reproduce it against a real model, where the window is small.
