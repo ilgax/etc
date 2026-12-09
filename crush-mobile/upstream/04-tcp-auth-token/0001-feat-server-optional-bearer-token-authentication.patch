@@ -1,4 +1,4 @@
-From 944896a9809d2242ded1b0afb40174994724eec2 Mon Sep 17 00:00:00 2001
+From 69df9f5de0b7fbf5b4cefd8f535f4950c653bc4f Mon Sep 17 00:00:00 2001
 From: Ilgax <ilgax@ilgax.dev>
 Date: Mon, 7 Dec 2026 11:48:11 +0000
 Subject: [PATCH 1/2] feat(server): optional bearer token authentication
@@ -224,7 +224,7 @@ index 1b08fa56..f5181b8d 100644
  		return false, err
  	}
 diff --git a/internal/cmd/server.go b/internal/cmd/server.go
-index 11a39875..954986c4 100644
+index 11a39875..b443b464 100644
 --- a/internal/cmd/server.go
 +++ b/internal/cmd/server.go
 @@ -7,6 +7,7 @@ import (
@@ -240,7 +240,7 @@ index 11a39875..954986c4 100644
    crush server --host unix:///tmp/crush.sock
  
 +  # Require a bearer token (clients read the same variable)
-+  CRUSH_SERVER_AUTH_TOKEN=$(openssl rand -base64 32) crush server --host tcp://127.0.0.1:8080
++  CRUSH_SERVER_AUTH_TOKEN=<token> crush server --host tcp://127.0.0.1:8080
 +
  While the server is running, browse the HTTP API docs at /v1/docs/
  (e.g. http://127.0.0.1:8080/v1/docs/). The OpenAPI 3.1 spec is served
