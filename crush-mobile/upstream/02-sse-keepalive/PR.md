@@ -15,7 +15,7 @@ A quiet workspace sends nothing on its event stream. Mobile networks, NAT tables
 - The write happens in the handler's existing select loop, which is the only writer, so a comment can't land inside an event and there's no new locking. It flushes like an event does, and a failed write ends the stream the same way.
 - New `CRUSH_SERVER_KEEPALIVE` environment variable: the interval in seconds, `0` turns keepalives off. It's read once at startup, like the other timeouts. There is no `options.experimental` entry for it; one can be added to match `server_detach_grace`.
 - Crush's own client logged every line without a `data:` prefix as "Invalid event format". It now ignores comment lines.
-- Docs: the Events section of `docs/server/02-api.md` and the environment variable table in `docs/server/01-index.md`.
+- Docs: `docs/server/api/03-events.md` and the environment variable table in `docs/server/03-configuration.md`.
 
 ## What doesn't change
 
@@ -25,7 +25,7 @@ A quiet workspace sends nothing on its event stream. Mobile networks, NAT tables
 
 ## Testing
 
-Run on 2026-12-07 against `origin/main` at 370a12fc:
+Run on 2026-12-09 against `origin/main` at 2c6613af:
 
 ```
 go build ./...                                            ok

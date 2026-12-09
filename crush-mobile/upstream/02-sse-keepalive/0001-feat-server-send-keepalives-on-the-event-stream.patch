@@ -1,4 +1,4 @@
-From 2e18d40d74f7bbb86866a1d6fb415c649144b272 Mon Sep 17 00:00:00 2001
+From 3bbce482aefa51297bc26139b83acf6b3b890fe1 Mon Sep 17 00:00:00 2001
 From: Ilgax <ilgax@ilgax.dev>
 Date: Fri, 4 Dec 2026 14:13:42 +0000
 Subject: [PATCH] feat(server): send keepalives on the event stream
@@ -13,8 +13,8 @@ land inside an event. CRUSH_SERVER_KEEPALIVE sets the interval in
 seconds, and 0 turns it off. The Crush client now skips comment lines
 instead of logging them as invalid events.
 ---
- docs/server/01-index.md               |   3 +-
- docs/server/02-api.md                 |  11 +-
+ docs/server/03-configuration.md       |   3 +-
+ docs/server/api/03-events.md          |  11 +-
  internal/client/proto.go              |   6 +
  internal/client/proto_test.go         |  28 +++++
  internal/server/proto.go              |  36 ++++++
@@ -23,20 +23,20 @@ instead of logging them as invalid events.
  7 files changed, 270 insertions(+), 3 deletions(-)
  create mode 100644 internal/server/sse_keepalive_test.go
 
-diff --git a/docs/server/01-index.md b/docs/server/01-index.md
-index a5d71825..36f9dbcf 100644
---- a/docs/server/01-index.md
-+++ b/docs/server/01-index.md
-@@ -320,6 +320,7 @@ workspace keeps the settings it was opened with. See
+diff --git a/docs/server/03-configuration.md b/docs/server/03-configuration.md
+index b18ecc9c..c80101ed 100644
+--- a/docs/server/03-configuration.md
++++ b/docs/server/03-configuration.md
+@@ -118,6 +118,7 @@ workspace keeps the settings it was opened with. See
  | `CRUSH_SERVER_READY_TIMEOUT` | `2m`, or `10s`   | client  | How long a client waits for a server: `2m` for one it just started, `10s` for one already running. Takes a duration like `30s` or `2m`. |
- | `CRUSH_SERVER_IDLE_TIMEOUT`  | `60`             | server  | Seconds the server stays up after its last workspace closes. `0` means exit right away.                                                 |
- | `CRUSH_SERVER_DETACH_GRACE`  | `10`             | server  | Seconds the server waits for a client that dropped off to come back. `0` means don't wait.                                              |
-+| `CRUSH_SERVER_KEEPALIVE`     | `15`             | server  | Seconds an event stream can sit idle before the server sends it a keepalive comment. `0` means never.                                   |
- | `CRUSH_DATA_DIR`             | `.crush`         | server  | Where project data goes when the client doesn't pass `--data-dir`.                                                                      |
- | `CRUSH_SKIP_DATADIR_LOCK`    | off              | server  | Turns off the project lock file. Only for filesystems that don't support file locks.                                                    |
- | `CRUSH_CACHE_DIR`            | `~/.cache/crush` | both    | Where the server folders go. See [Files](#files).                                                                                       |
-@@ -327,7 +328,7 @@ workspace keeps the settings it was opened with. See
- | `XDG_RUNTIME_DIR`, `TMPDIR`  | not set          | both    | Where the default socket goes. See [Addresses](#addresses).                                                                             |
+ | `CRUSH_SERVER_IDLE_TIMEOUT`  | `60`             | server  | Seconds the server stays up after its last workspace closes. `0` means exit right away.    |
+ | `CRUSH_SERVER_DETACH_GRACE`  | `10`             | server  | Seconds the server waits for a client that dropped off to come back. `0` means don't wait. |
++| `CRUSH_SERVER_KEEPALIVE`     | `15`             | server  | Seconds an idle event stream waits before the server sends a keepalive. `0` means never.   |
+ | `CRUSH_DATA_DIR`             | `.crush`         | server  | Where project data goes when the client doesn't pass `--data-dir`.                         |
+ | `CRUSH_SKIP_DATADIR_LOCK`    | off              | server  | Turns off the project lock file. Only for filesystems that don't support file locks.       |
+ | `CRUSH_CACHE_DIR`            | `~/.cache/crush` | both    | Where the server folders go. See [Files](#files).                                          |
+@@ -125,7 +126,7 @@ workspace keeps the settings it was opened with. See
+ | `XDG_RUNTIME_DIR`, `TMPDIR`  | not set          | both    | Where the default socket goes. See [Addresses](#addresses).                                |
  
  If a value doesn't make sense, Crush quietly uses the default. Watch the units:
 -`CRUSH_SERVER_READY_TIMEOUT` needs one, like `30s`, but the other two timeouts
@@ -44,12 +44,12 @@ index a5d71825..36f9dbcf 100644
  take a plain number of seconds, like `30`.
  
  The server reads its variables once, when it starts. When a client starts the
-diff --git a/docs/server/02-api.md b/docs/server/02-api.md
-index 652c72a4..4b039ed9 100644
---- a/docs/server/02-api.md
-+++ b/docs/server/02-api.md
-@@ -181,8 +181,15 @@ want closed.
- ## Events
+diff --git a/docs/server/api/03-events.md b/docs/server/api/03-events.md
+index 99b7e23d..8b889395 100644
+--- a/docs/server/api/03-events.md
++++ b/docs/server/api/03-events.md
+@@ -6,8 +6,15 @@ tags: Events, Event types, When you connect, Prompts and sessions
+ ---
  
  The event stream uses Server-Sent Events. Each event is a single `data:` line
 -followed by a blank line. The server sends no `event:` or `id:` lines and no
@@ -61,8 +61,8 @@ index 652c72a4..4b039ed9 100644
 +dropping a connection that looks dead. Comments are part of the SSE format, so
 +a client should ignore any line that starts with a colon. The interval is
 +`CRUSH_SERVER_KEEPALIVE`, in seconds, and `0` turns keepalives off (see
-+[Options](/server/index#options)). A comment is always written between two
-+events, never inside one.
++[Options](/server/configuration#options)). A comment is always written between
++two events, never inside one.
  
  This is what the server sent when a session was created:
  

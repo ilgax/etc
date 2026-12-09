@@ -9,7 +9,7 @@ Proposed change:
 - `CRUSH_SERVER_KEEPALIVE` sets the interval in seconds; `0` turns it off.
 - Crush's client ignores comment lines (it currently logs them as invalid).
 
-Comments are part of the SSE format, so standard parsers ignore them. A tested branch is ready: https://github.com/ilgax/crush/tree/feat/sse-keepalive
+Comments are part of the SSE format, so standard parsers ignore them. This is independent of #4373 (resuming a dropped stream): keepalives help a client notice a drop quickly, resume helps it recover. Both touch the stream handler, so whichever lands second needs a small rebase. A tested branch is ready: https://github.com/ilgax/crush/tree/feat/sse-keepalive
 
 Questions:
 
