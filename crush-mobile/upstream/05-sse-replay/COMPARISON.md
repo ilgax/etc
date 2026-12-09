@@ -1,5 +1,7 @@
 # 05 vs charmbracelet/crush#4373
 
+**Status:** 05 is dropped in favor of #4373. Suggestions for #4373 are in `REVIEW-4373.md`.
+
 #4373 "feat(server): let event streams resume after a dropped connection" by taciturnaxolotl, opened 2026-11-21, head 4de45a6f, based on `main` at 2c6613af (checked 2026-12-09). Same idea as 05: `id: <epoch>-<seq>` lines, resume with `Last-Event-ID` or `?last_event_id=`, a resync event when that's impossible.
 
 ## Only in #4373
