@@ -1,4 +1,4 @@
-From bddd7ead79f245815291cc2c6309d4e2401ec13f Mon Sep 17 00:00:00 2001
+From f1203917acaf33f8e0d9c7f063611f2c70cd5c4a Mon Sep 17 00:00:00 2001
 From: Ilgax <ilgax@ilgax.dev>
 Date: Fri, 4 Dec 2026 14:14:50 +0000
 Subject: [PATCH] fix(app): deliver run_complete after the reply's message
@@ -6,17 +6,17 @@ Subject: [PATCH] fix(app): deliver run_complete after the reply's message
 
 Messages and run completions reach the event stream through separate fan-in goroutines, so a run's run_complete could overtake the final message update published just before it. Order the run completion behind the message subscription with a pubsub barrier.
 ---
- internal/app/app.go                           |  59 +++++-
- internal/app/testing.go                       |  18 +-
+ internal/app/app.go                           |  55 ++++-
+ internal/app/testing.go                       |  16 +-
  internal/message/message.go                   |   2 +
- internal/pubsub/broker.go                     |  74 ++++++-
+ internal/pubsub/broker.go                     |  70 ++++++-
  internal/pubsub/broker_test.go                |  70 +++++++
  internal/server/e2e_runcomplete_order_test.go | 189 ++++++++++++++++++
- 6 files changed, 404 insertions(+), 8 deletions(-)
+ 6 files changed, 394 insertions(+), 8 deletions(-)
  create mode 100644 internal/server/e2e_runcomplete_order_test.go
 
 diff --git a/internal/app/app.go b/internal/app/app.go
-index f4b81f58..600edd79 100644
+index f4b81f58..7ef73b8e 100644
 --- a/internal/app/app.go
 +++ b/internal/app/app.go
 @@ -691,7 +691,6 @@ func (app *App) setupEvents() {
@@ -36,18 +36,14 @@ index f4b81f58..600edd79 100644
  	app.subscribe(ctx, "mcp", mcp.SubscribeEvents)
  	app.subscribe(ctx, "mcp-channels", app.subscribeScopedChannelEvents)
  	app.subscribe(ctx, "lsp", SubscribeLSPEvents)
-@@ -841,6 +840,62 @@ func (app *App) subscribeMustDeliver[T any](
+@@ -841,6 +840,58 @@ func (app *App) subscribeMustDeliver[T any](
  	})
  }
  
-+// subscribeMessagesAndRunCompletions fans message events and run completions
-+// into the shared app.events broker so that a run's RunComplete never
-+// overtakes a message event published before it. The agent finishes and
-+// flushes the reply, then publishes RunComplete, but each reaches app.events
-+// through its own broker and fan-in goroutine, so on their own the two race.
-+// Here the run completion first waits for the message subscription to hand
-+// over everything published so far, then goes out through the message
-+// fan-in goroutine itself, behind the events that goroutine already holds.
++// subscribeMessagesAndRunCompletions forwards message events and run
++// completions so a RunComplete never overtakes a message event published
++// before it: it waits on the message barrier, then goes out through the
++// message goroutine.
 +func (app *App) subscribeMessagesAndRunCompletions(ctx context.Context) {
 +	msgCh, barrier := app.Messages.SubscribeWithBarrier(ctx)
 +	rcCh := app.runCompletions.Subscribe(ctx)
@@ -100,7 +96,7 @@ index f4b81f58..600edd79 100644
  	return app.initCoderAgent(ctx, true)
  }
 diff --git a/internal/app/testing.go b/internal/app/testing.go
-index aa2fb96e..2e4c16c8 100644
+index aa2fb96e..dd706078 100644
 --- a/internal/app/testing.go
 +++ b/internal/app/testing.go
 @@ -5,6 +5,7 @@ import (
@@ -111,24 +107,22 @@ index aa2fb96e..2e4c16c8 100644
  	"github.com/charmbracelet/crush/internal/permission"
  	"github.com/charmbracelet/crush/internal/pubsub"
  	"github.com/charmbracelet/crush/internal/question"
-@@ -27,7 +28,16 @@ import (
+@@ -27,7 +28,14 @@ import (
  // The caller owns lifetime: cancel ctx (or call [App.Shutdown]) to
  // tear down the fan-in goroutines and the events broker.
  func NewForTest(ctx context.Context) *App {
 +	return NewForTestWithMessages(ctx, nil)
 +}
 +
-+// NewForTestWithMessages is like [NewForTest], but also installs msgs as the
-+// App's message service and fans its events into the event broker the way
-+// production does, so tests can observe message events and run completions
-+// interleaved on one stream. A nil msgs behaves like [NewForTest].
++// NewForTestWithMessages is like [NewForTest], but fans msgs' events into
++// the event broker the way production does. A nil msgs is [NewForTest].
 +func NewForTestWithMessages(ctx context.Context, msgs message.Service) *App {
  	app := &App{
 +		Messages:           msgs,
  		Permissions:        permission.NewPermissionService("", nil, nil),
  		Questions:          question.NewService(),
  		globalCtx:          ctx,
-@@ -51,8 +61,12 @@ func NewForTest(ctx context.Context) *App {
+@@ -51,8 +59,12 @@ func NewForTest(ctx context.Context) *App {
  		app.Questions.SubscribeNotifications)
  	app.subscribe(eventsCtx, "agent-notifications",
  		app.agentNotifications.Subscribe)
@@ -157,21 +151,17 @@ index 470cf48f..4df4a3a8 100644
  	Update(ctx context.Context, message Message) error
  	Get(ctx context.Context, id string) (Message, error)
 diff --git a/internal/pubsub/broker.go b/internal/pubsub/broker.go
-index 77ebff7a..0bed2d80 100644
+index 77ebff7a..9a542705 100644
 --- a/internal/pubsub/broker.go
 +++ b/internal/pubsub/broker.go
-@@ -142,7 +142,57 @@ func (b *Broker[T]) SubscribeWithOverflow(ctx context.Context) (<-chan Event[T],
+@@ -142,7 +142,53 @@ func (b *Broker[T]) SubscribeWithOverflow(ctx context.Context) (<-chan Event[T],
  	return b.subscribe(ctx, sync.OnceFunc(func() { close(overflow) })), overflow
  }
  
-+// SubscribeWithBarrier is like [Broker.Subscribe], but also returns a barrier
-+// function. Calling it blocks until every event published to this
-+// subscriber before the call has been received from the returned channel,
-+// or until ctx ends, the subscription ends, or the subscriber's queue stays
-+// full for the must-deliver timeout. It lets a consumer that forwards
-+// events onto another stream order a second source after them: when the
-+// barrier returns, a consumer that handles events one at a time has already
-+// received everything published earlier.
++// SubscribeWithBarrier is like [Broker.Subscribe], but also returns a
++// barrier. Calling it blocks until the subscriber has received every event
++// published before the call, or until ctx ends, the subscription ends, or
++// the queue stays full for the must-deliver timeout.
 +func (b *Broker[T]) SubscribeWithBarrier(ctx context.Context) (<-chan Event[T], func(context.Context)) {
 +	var barrier func(context.Context)
 +	ch := b.subscribeWith(ctx, nil, &barrier)
@@ -218,7 +208,7 @@ index 77ebff7a..0bed2d80 100644
  	b.mu.Lock()
  	defer b.mu.Unlock()
  
-@@ -157,14 +207,18 @@ func (b *Broker[T]) subscribe(ctx context.Context, onDrop func()) <-chan Event[T
+@@ -157,14 +203,18 @@ func (b *Broker[T]) subscribe(ctx context.Context, onDrop func()) <-chan Event[T
  	sub := &subscription[T]{
  		// Unbuffered so pending events stay in the queue where they can
  		// still be coalesced.
@@ -241,7 +231,7 @@ index 77ebff7a..0bed2d80 100644
  
  	go func() {
  		select {
-@@ -293,6 +347,10 @@ func (b *Broker[T]) key(event Event[T]) string {
+@@ -293,6 +343,10 @@ func (b *Broker[T]) key(event Event[T]) string {
  type item[T any] struct {
  	event Event[T]
  	key   string
@@ -252,7 +242,7 @@ index 77ebff7a..0bed2d80 100644
  }
  
  // subscription is one subscriber: publishers fill a bounded queue and a
-@@ -301,6 +359,9 @@ type subscription[T any] struct {
+@@ -301,6 +355,9 @@ type subscription[T any] struct {
  	out   chan Event[T]
  	queue chan *item[T]
  
@@ -262,7 +252,7 @@ index 77ebff7a..0bed2d80 100644
  	mu   sync.Mutex
  	open map[string]*item[T] // Pending replaceable items by key.
  
-@@ -372,9 +433,14 @@ func (s *subscription[T]) publishMustDeliver(ctx context.Context, event Event[T]
+@@ -372,9 +429,14 @@ func (s *subscription[T]) publishMustDeliver(ctx context.Context, event Event[T]
  // pump hands queued items to out until the queue is closed or ctx ends.
  // After done closes it keeps going only while the reader keeps up.
  func (s *subscription[T]) pump(ctx context.Context, done <-chan struct{}) {
