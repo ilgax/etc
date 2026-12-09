@@ -65,7 +65,7 @@ New tests:
 - `internal/server/e2e_runcomplete_order_test.go`: the scenario above. It asserts the final message event (with the finish part) arrives before `run_complete`, and that nothing for the reply trails it.
 - `internal/pubsub/broker_test.go`: the barrier waits for earlier events, returns when its context ends, and returns on a shut-down broker.
 
-`gofumpt` can't parse the generic methods in `internal/app/app.go`, which is already the case on `main`, so I formatted my change by hand.
+`gofumpt` can't parse the generic methods in `internal/app/app.go`, which is already the case on `main`, so the change is checked with Go 1.27's `gofmt -l` (clean) and formatted by hand.
 
 ## Open questions
 
