@@ -16,7 +16,7 @@ This is what #4092 asked for (thanks @sadi21863-bit), later moved to discussion 
 - Tokens are compared as SHA-256 digests with `crypto/subtle`.
 - `client.SetAuthToken`, and a new `client.ErrUnauthorized` for `401` responses.
 - `VersionInfo` and `GetGlobalConfig` now check the response status. Before, a `401` (or any error) body would have been decoded into an empty value.
-- Docs: the Security section and environment variable table in `docs/server/01-index.md`, and a short note with a `curl` example in `docs/server/02-api.md`.
+- Docs: the Security section, address table and environment variable table in `docs/server/03-configuration.md`, and a short note with a `curl` example in `docs/server/api/index.md`.
 
 ## What doesn't change
 
@@ -34,12 +34,12 @@ This is what #4092 asked for (thanks @sadi21863-bit), later moved to discussion 
 
 ## Testing
 
-Run on 2026-12-07 against `origin/main` at 370a12fc:
+Run on 2026-12-09 against `origin/main` at 2c6613af:
 
 ```
 go build ./...                                                          ok
 go vet ./internal/server/... ./internal/client/... ./internal/cmd/...   ok
-go test ./internal/server/... ./internal/client/... ./internal/cmd/... ./internal/workspace/...   ok
+go test -race ./internal/server/... ./internal/client/... ./internal/cmd/... ./internal/workspace/...   ok
 golangci-lint run --new-from-rev=origin/main ./...                      0 issues
 ```
 

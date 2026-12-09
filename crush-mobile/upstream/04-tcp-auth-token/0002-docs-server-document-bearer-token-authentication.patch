@@ -1,18 +1,18 @@
-From 752a81856c53841600227bb1382728b8f09006fe Mon Sep 17 00:00:00 2001
+From c5415c553742870f816684b8c7fd97d0d51a48e1 Mon Sep 17 00:00:00 2001
 From: Ilgax <ilgax@ilgax.dev>
 Date: Mon, 7 Dec 2026 11:48:11 +0000
 Subject: [PATCH 2/2] docs(server): document bearer token authentication
 
 ---
- docs/server/01-index.md | 40 +++++++++++++++++++++++++++++++++-------
- docs/server/02-api.md   |  9 +++++++++
+ docs/server/03-configuration.md | 40 +++++++++++++++++++++++++++------
+ docs/server/api/index.md        |  9 ++++++++
  2 files changed, 42 insertions(+), 7 deletions(-)
 
-diff --git a/docs/server/01-index.md b/docs/server/01-index.md
-index a5d71825..fec697d7 100644
---- a/docs/server/01-index.md
-+++ b/docs/server/01-index.md
-@@ -237,7 +237,7 @@ server stops.
+diff --git a/docs/server/03-configuration.md b/docs/server/03-configuration.md
+index b18ecc9c..624e0c85 100644
+--- a/docs/server/03-configuration.md
++++ b/docs/server/03-configuration.md
+@@ -35,7 +35,7 @@ server's.
  | ---------- | ----------------------------- | --------------------------------------------- |
  | `unix://`  | `unix:///tmp/crush.sock`      | The default on macOS and Linux                |
  | `npipe://` | `npipe:////./pipe/crush.sock` | The default on Windows                        |
@@ -21,15 +21,15 @@ index a5d71825..fec697d7 100644
  | `http://`  | `http://127.0.0.1:8080`       | Same as `tcp://`                              |
  
  Clients only start servers on their own for Unix sockets and named pipes. With
-@@ -320,6 +320,7 @@ workspace keeps the settings it was opened with. See
+@@ -118,6 +118,7 @@ workspace keeps the settings it was opened with. See
  | `CRUSH_SERVER_READY_TIMEOUT` | `2m`, or `10s`   | client  | How long a client waits for a server: `2m` for one it just started, `10s` for one already running. Takes a duration like `30s` or `2m`. |
- | `CRUSH_SERVER_IDLE_TIMEOUT`  | `60`             | server  | Seconds the server stays up after its last workspace closes. `0` means exit right away.                                                 |
- | `CRUSH_SERVER_DETACH_GRACE`  | `10`             | server  | Seconds the server waits for a client that dropped off to come back. `0` means don't wait.                                              |
-+| `CRUSH_SERVER_AUTH_TOKEN`    | not set          | both    | A token the server requires on every request, and clients send. See [Security](#security).                                              |
- | `CRUSH_DATA_DIR`             | `.crush`         | server  | Where project data goes when the client doesn't pass `--data-dir`.                                                                      |
- | `CRUSH_SKIP_DATADIR_LOCK`    | off              | server  | Turns off the project lock file. Only for filesystems that don't support file locks.                                                    |
- | `CRUSH_CACHE_DIR`            | `~/.cache/crush` | both    | Where the server folders go. See [Files](#files).                                                                                       |
-@@ -384,9 +385,9 @@ they work whether a server is running or not.
+ | `CRUSH_SERVER_IDLE_TIMEOUT`  | `60`             | server  | Seconds the server stays up after its last workspace closes. `0` means exit right away.    |
+ | `CRUSH_SERVER_DETACH_GRACE`  | `10`             | server  | Seconds the server waits for a client that dropped off to come back. `0` means don't wait. |
++| `CRUSH_SERVER_AUTH_TOKEN`    | not set          | both    | A token the server requires on every request, and clients send. See [Security](#security). |
+ | `CRUSH_DATA_DIR`             | `.crush`         | server  | Where project data goes when the client doesn't pass `--data-dir`.                         |
+ | `CRUSH_SKIP_DATADIR_LOCK`    | off              | server  | Turns off the project lock file. Only for filesystems that don't support file locks.       |
+ | `CRUSH_CACHE_DIR`            | `~/.cache/crush` | both    | Where the server folders go. See [Files](#files).                                          |
+@@ -162,9 +163,9 @@ opening the same project. Crush in local mode doesn't use this lock.
  
  ## Security
  
@@ -42,7 +42,7 @@ index a5d71825..fec697d7 100644
  
  With a Unix socket, file permissions decide who can connect. The default socket
  goes in a per-user directory when there is one: `$XDG_RUNTIME_DIR` on Linux,
-@@ -394,9 +395,34 @@ goes in a per-user directory when there is one: `$XDG_RUNTIME_DIR` on Linux,
+@@ -172,7 +173,32 @@ goes in a per-user directory when there is one: `$XDG_RUNTIME_DIR` on Linux,
  people, check the socket's permissions.
  
  TCP has no such protection. Any process that can reach the port can connect,
@@ -78,20 +78,18 @@ index a5d71825..fec697d7 100644
 +SSH tunnel, or a VPN like Tailscale, or put a reverse proxy with TLS in front
 +of the server.
  
- ## Troubleshooting
- 
-diff --git a/docs/server/02-api.md b/docs/server/02-api.md
-index 652c72a4..009c3215 100644
---- a/docs/server/02-api.md
-+++ b/docs/server/02-api.md
+diff --git a/docs/server/api/index.md b/docs/server/api/index.md
+index bd708eaf..c7999b1f 100644
+--- a/docs/server/api/index.md
++++ b/docs/server/api/index.md
 @@ -37,6 +37,15 @@ pick:
  crush server --host unix:///tmp/crush-dev.sock
  ```
  
 +To reach a server on TCP, use its address. If the server has a token (see
-+[Security](/server/index#requiring-a-token)), send it with every request,
-+including the event stream. Without it you get a `401`. Only `GET /v1/health`
-+is open.
++[Security](/server/configuration#requiring-a-token)), send it with every
++request, including the event stream. Without it you get a `401`. Only
++`GET /v1/health` is open.
 +
 +```bash
 +curl -H "Authorization: Bearer $CRUSH_SERVER_AUTH_TOKEN" http://127.0.0.1:8080/v1/version
