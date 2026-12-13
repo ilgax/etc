@@ -17,8 +17,12 @@ With a vision model, ask the agent to view `bad.png`, then send any other prompt
 
 ## What changed
 
-- `internal/agent/tools/view.go`: new `validateImage` fully decodes the bytes with `image/png`, `image/jpeg`, `image/gif` or `golang.org/x/image/webp` (already a direct dependency) for the sniffed type. `view` calls it before `NewImageResponse` and returns `Image file is not a valid <type>: <err>` on failure. A full decode is used because `DecodeConfig` only reads the header and misses bad chunk CRCs.
-- Images are capped at `MaxViewSize` (200KB), so the decode cost is small.
+- `internal/agent/tools/view.go`: new `validateImage` checks the image for the sniffed type (`image/png`, `image/jpeg`, `image/gif` or `golang.org/x/image/webp`, already a direct dependency). `view` calls it before `NewImageResponse` and returns `Image file is not a valid <type>: <err>` on failure.
+- It reads the header with `DecodeConfig` first. A header declaring more than 8000 pixels per side (`MaxViewImageSide`) gets `Image is too large (WxH). Maximum is 8000 pixels per side`. This is because a full decode allocates by the declared size before reading pixels: a 142-byte PNG declaring 60000x60000 made Go allocate 3.4 GB.
+- Only then does it fully decode. A full decode is used because `DecodeConfig` only reads the header and misses bad chunk CRCs.
+- GIF: `gif.DecodeAll` rejects frames outside the logical screen, so the limit on the screen size also bounds every frame.
+- Animated WebP: `x/image/webp` cannot decode animations, so these get the header and size check only and are not fully decoded. Still WebPs are fully decoded.
+- Images are capped at `MaxViewSize` (200KB) as before.
 
 This keeps new corrupt images out of the history. It does not repair a session that already holds one; the issue describes the manual workaround.
 
@@ -29,4 +33,8 @@ go test ./internal/agent/tools/...   ok
 go vet ./internal/agent/tools/       ok
 ```
 
-New `TestViewToolImageValidation` in `internal/agent/tools/view_test.go`: a valid PNG and JPEG are returned as images; a PNG with a flipped IHDR CRC byte and a truncated JPEG return an error and no image data.
+`TestViewToolImageValidation` in `internal/agent/tools/view_test.go`:
+
+- Accepted: valid PNG, JPEG, GIF, still WebP and a minimal animated WebP.
+- Rejected as invalid: a PNG with a flipped IHDR CRC byte, a truncated JPEG and a truncated still WebP.
+- Rejected as too large from the header alone: PNG headers declaring 60000x60000 and 8001x1. An 8000x1 header passes the size check.
