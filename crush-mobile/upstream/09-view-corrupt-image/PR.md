@@ -5,7 +5,7 @@
 
 The `view` tool only sniffs the first bytes of an image file, so a corrupt image is attached as is. It then sits in the session history and the provider rejects every later request in that session. This decodes the image first and returns a text error instead, so the agent can fix the file.
 
-Fixes #<issue> (to be opened first, see NOTES.md).
+Fixes #4641.
 
 ## Steps to reproduce
 
