@@ -1,0 +1,159 @@
+From c8a6596a5b8b7b86dc498d29995dd51bbb42b11f Mon Sep 17 00:00:00 2001
+From: Ilgax <ilgax@ilgax.dev>
+Date: Sun, 13 Dec 2026 22:50:29 +0000
+Subject: [PATCH] fix(view): reject images that fail to decode
+
+The view tool only sniffed the MIME type of image files, so a corrupt image (e.g. a PNG with a bad chunk CRC) was stored in the session history and made the provider reject every later request. Fully decode the image first and return a text error if it fails.
+---
+ internal/agent/tools/view.go      | 31 +++++++++++++++++
+ internal/agent/tools/view_test.go | 56 +++++++++++++++++++++++++++++++
+ 2 files changed, 87 insertions(+)
+
+diff --git a/internal/agent/tools/view.go b/internal/agent/tools/view.go
+index b79b3ee3..8feec588 100644
+--- a/internal/agent/tools/view.go
++++ b/internal/agent/tools/view.go
+@@ -2,11 +2,15 @@ package tools
+ 
+ import (
+ 	"bufio"
++	"bytes"
+ 	"context"
+ 	_ "embed"
+ 	"errors"
+ 	"fmt"
+ 	"html/template"
++	"image/gif"
++	"image/jpeg"
++	"image/png"
+ 	"io"
+ 	"io/fs"
+ 	"net/http"
+@@ -23,6 +27,7 @@ import (
+ 	"github.com/charmbracelet/crush/internal/lsp"
+ 	"github.com/charmbracelet/crush/internal/permission"
+ 	"github.com/charmbracelet/crush/internal/skills"
++	"golang.org/x/image/webp"
+ )
+ 
+ //go:embed view.md.tpl
+@@ -216,6 +221,14 @@ func NewViewTool(
+ 				// it identifies a supported image format.
+ 				mimeType = sniffImageMimeType(imageData, mimeType)
+ 
++				// A corrupt image that enters the session history makes
++				// the provider reject every later request, so make sure
++				// it decodes before handing it over.
++				if err := validateImage(imageData, mimeType); err != nil {
++					return fantasy.NewTextErrorResponse(fmt.Sprintf("Image file is not a valid %s: %s",
++						strings.TrimPrefix(mimeType, "image/"), err)), nil
++				}
++
+ 				return fantasy.NewImageResponse(imageData, mimeType), nil
+ 			}
+ 
+@@ -391,6 +404,24 @@ func sniffImageMimeType(data []byte, fallback string) string {
+ 	return fallback
+ }
+ 
++// validateImage fully decodes data as the given image MIME type. A full decode
++// is needed because header-only checks miss problems such as bad PNG chunk CRCs.
++func validateImage(data []byte, mimeType string) error {
++	r := bytes.NewReader(data)
++	var err error
++	switch mimeType {
++	case "image/jpeg":
++		_, err = jpeg.Decode(r)
++	case "image/png":
++		_, err = png.Decode(r)
++	case "image/gif":
++		_, err = gif.DecodeAll(r)
++	case "image/webp":
++		_, err = webp.Decode(r)
++	}
++	return err
++}
++
+ // isInSkillsPath reports whether the physical filePath is inside one of the physical skillsRoots pinned at load.
+ func isInSkillsPath(filePath string, skillsRoots []string) bool {
+ 	for _, root := range skillsRoots {
+diff --git a/internal/agent/tools/view_test.go b/internal/agent/tools/view_test.go
+index e48a2fa8..e97af6eb 100644
+--- a/internal/agent/tools/view_test.go
++++ b/internal/agent/tools/view_test.go
+@@ -1,9 +1,13 @@
+ package tools
+ 
+ import (
++	"bytes"
+ 	"context"
+ 	"encoding/json"
+ 	"fmt"
++	"image"
++	"image/jpeg"
++	"image/png"
+ 	"os"
+ 	"path/filepath"
+ 	"strings"
+@@ -173,6 +177,58 @@ func TestViewToolBlocksOversizedImages(t *testing.T) {
+ 	require.Contains(t, resp.Content, "Image file is too large")
+ }
+ 
++func TestViewToolImageValidation(t *testing.T) {
++	t.Parallel()
++
++	var pngBuf bytes.Buffer
++	require.NoError(t, png.Encode(&pngBuf, image.NewRGBA(image.Rect(0, 0, 4, 4))))
++	validPNG := pngBuf.Bytes()
++
++	// The IHDR CRC is the 4 bytes after the 8-byte signature, the
++	// 8-byte chunk header and the 13-byte IHDR data.
++	badCRC := bytes.Clone(validPNG)
++	badCRC[8+8+13] ^= 0xff
++
++	var jpegBuf bytes.Buffer
++	require.NoError(t, jpeg.Encode(&jpegBuf, image.NewRGBA(image.Rect(0, 0, 16, 16)), nil))
++	validJPEG := jpegBuf.Bytes()
++
++	tests := []struct {
++		name    string
++		file    string
++		data    []byte
++		wantErr string
++	}{
++		{name: "valid png", file: "ok.png", data: validPNG},
++		{name: "valid jpeg", file: "ok.jpg", data: validJPEG},
++		{name: "png with bad IHDR CRC", file: "bad.png", data: badCRC, wantErr: "not a valid png"},
++		{name: "truncated jpeg", file: "bad.jpg", data: validJPEG[:len(validJPEG)/2], wantErr: "not a valid jpeg"},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			t.Parallel()
++
++			workingDir := t.TempDir()
++			filePath := filepath.Join(workingDir, tt.file)
++			require.NoError(t, os.WriteFile(filePath, tt.data, 0o644))
++
++			tool := newViewToolForTest(workingDir)
++			ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
++			ctx = context.WithValue(ctx, SupportsImagesContextKey, true)
++			resp := runViewTool(t, tool, ctx, ViewParams{FilePath: filePath})
++
++			if tt.wantErr != "" {
++				require.True(t, resp.IsError)
++				require.Contains(t, resp.Content, tt.wantErr)
++				require.Empty(t, resp.Data)
++				return
++			}
++			require.False(t, resp.IsError)
++			require.Equal(t, tt.data, resp.Data)
++		})
++	}
++}
++
+ func TestReadTextFileEnforcesMaxContentSize(t *testing.T) {
+ 	t.Parallel()
+ 
+-- 
+2.43.0
+

@@ -13,7 +13,7 @@ CRC error: expected 0x89509693 have 0x22c48a4e while decoding ChunkType { type: 
 
 Another provider answered the same session with `Bad Request: Invalid image attachment format. Please make sure the image is valid and has a supported format.`
 
-Switching to another vision model fails the same way. The only way out I found is switching the session to a model without vision (so `preparePrompt` drops the image), summarizing, and switching back.
+Switching to another vision model fails the same way. Switching the session to a model without vision works (`preparePrompt` drops the image), but summarizing there does not always clear it: when the image is inside the recent tail that compaction keeps verbatim (`compaction.tail_tokens`, at least 4096 tokens), it is still sent after switching back to a vision model.
 
 ## Steps to reproduce
 
