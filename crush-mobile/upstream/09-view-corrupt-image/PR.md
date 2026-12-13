@@ -20,6 +20,8 @@ With a vision model, ask the agent to view `bad.png`, then send any other prompt
 - `internal/agent/tools/view.go`: new `validateImage` fully decodes the bytes with `image/png`, `image/jpeg`, `image/gif` or `golang.org/x/image/webp` (already a direct dependency) for the sniffed type. `view` calls it before `NewImageResponse` and returns `Image file is not a valid <type>: <err>` on failure. A full decode is used because `DecodeConfig` only reads the header and misses bad chunk CRCs.
 - Images are capped at `MaxViewSize` (200KB), so the decode cost is small.
 
+This keeps new corrupt images out of the history. It does not repair a session that already holds one; the issue describes the manual workaround.
+
 ## Testing
 
 ```

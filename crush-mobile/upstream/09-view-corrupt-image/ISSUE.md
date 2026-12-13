@@ -13,7 +13,17 @@ CRC error: expected 0x89509693 have 0x22c48a4e while decoding ChunkType { type: 
 
 Another provider answered the same session with `Bad Request: Invalid image attachment format. Please make sure the image is valid and has a supported format.`
 
-Switching to another vision model fails the same way. Switching the session to a model without vision works (`preparePrompt` drops the image), but summarizing there does not always clear it: when the image is inside the recent tail that compaction keeps verbatim (`compaction.tail_tokens`, at least 4096 tokens), it is still sent after switching back to a vision model.
+There is no way to recover the session from inside Crush:
+
+- Switching to another vision model fails the same way.
+- Switching to a model without vision works (`preparePrompt` drops the image), but summarizing there does not clear it when the image is inside the recent tail that compaction keeps verbatim (`compaction.tail_tokens`, at least 4096 tokens). Back on a vision model, the image is sent again.
+- Overwriting or deleting the file does not help, since the bytes are stored in the message.
+
+The only thing that worked was editing `.crush/crush.db` by hand to blank the image in the stored tool result:
+
+```sql
+UPDATE messages SET parts = (SELECT json_group_array(CASE WHEN json_extract(p.value,'$.type')='tool_result' AND json_extract(p.value,'$.data.mime_type') LIKE 'image/%' THEN json_set(p.value,'$.data.data','','$.data.mime_type','','$.data.content','The image was corrupt and has been removed.') ELSE json(p.value) END) FROM json_each(messages.parts) p) WHERE session_id='<session id>' AND parts LIKE '%"mime_type":"image/%';
+```
 
 ## Steps to reproduce
 
@@ -31,7 +41,9 @@ In my case the agent had written the PNG itself with a Bash step that converted 
 
 ## Possible fix
 
-In `view.go`, decode the image (or at least `image.DecodeConfig`, with the format decoders already registered) before `NewImageResponse`, and return a text error when it fails. Checking the full decode would also catch broken chunk CRCs, which `DecodeConfig` alone may not.
+In `view.go`, fully decode the image before `NewImageResponse` and return a text error when it fails. `image.DecodeConfig` is not enough: it only reads the header and misses broken chunk CRCs. I have a PR ready for this.
+
+That keeps new corrupt images out. Sessions that already hold one would still need a way out, e.g. dropping images that fail to decode when building the request.
 
 ## Version
 
